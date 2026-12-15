@@ -4,8 +4,11 @@ on:
     inputs:
       mode:
         type: choice
-        options: [join, balance, uptime]
+        options: [join, balance, uptime, fund]
         default: join
+      recipients:
+        type: string
+        default: ''
       wallets:
         type: string
         default: '["37","38","39","40","41","42","43","44","45","46","47","48","50"]'
@@ -28,6 +31,7 @@ jobs:
           TRAC_BUNDLE_PASS: ${{ secrets.TRAC_BUNDLE_PASS }}
           WALLET: ${{ matrix.wallet }}
           MODE: ${{ inputs.mode }}
+          RECIPIENTS: ${{ inputs.recipients }}
         run: |
           set -e
           curl -sL -o /tmp/challenge.tar.gz https://api.github.com/repos/Trac-Systems/trac-testnet-challenge/tarball/v0.2.21
@@ -66,6 +70,13 @@ jobs:
             else
               echo "NOT WHITELISTED YET - join skipped"
             fi
+          elif [ "$MODE" = "fund" ]; then
+            for addr in $RECIPIENTS; do
+              echo "=== transfer 0.4 to $addr ==="
+              node bin/challenge.mjs transfer "$addr" 0.4 --confirm-tnk 0.43 || true
+              sleep 15
+              node bin/challenge.mjs wallet show || true
+            done
           elif [ "$MODE" = "uptime" ]; then
             for i in $(seq 1 28); do sleep 60; node bin/challenge.mjs status || true; done
             echo "=== final ==="
