@@ -1,0 +1,74 @@
+name: trac
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [join, balance, uptime]
+        default: join
+      wallets:
+        type: string
+        default: '["37","38","39","40","41","42","43","44","45","46","47","48","50"]'
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        wallet: ${{ fromJSON(inputs.wallets) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: run
+        env:
+          TRAC_BUNDLE_PASS: ${{ secrets.TRAC_BUNDLE_PASS }}
+          WALLET: ${{ matrix.wallet }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -e
+          curl -sL -o /tmp/challenge.tar.gz https://api.github.com/repos/Trac-Systems/trac-testnet-challenge/tarball/v0.2.21
+          echo "51f328ee863fae78c0463c3a5af316471f29354da8f8e7f101a53a3f07b1d5b4  /tmp/challenge.tar.gz" | sha256sum -c -
+          mkdir -p trac-challenge && tar -xzf /tmp/challenge.tar.gz -C trac-challenge --strip-components=1
+          cd trac-challenge && npm ci --ignore-scripts
+          mkdir -p /tmp/bundle ~/.trac-testnet-challenge/node
+          printf '%s' "$TRAC_BUNDLE_PASS" > /tmp/pass
+          openssl enc -d -aes-256-cbc -pbkdf2 -in ../trac-bundle.enc -pass file:/tmp/pass | tar -xzf - -C /tmp/bundle
+          cp /tmp/bundle/w${WALLET}.json ~/.trac-testnet-challenge/node/keypair.json
+          chmod 600 ~/.trac-testnet-challenge/node/keypair.json
+          echo "=== key info W$WALLET mode=$MODE ==="
+          node bin/challenge.mjs key info --json
+          node bin/challenge.mjs start --network testnet --tnk-budget 1
+          for i in $(seq 1 40); do
+            if node bin/challenge.mjs status 2>/dev/null | grep -q '"synced":true'; then echo "SYNCED"; break; fi
+            sleep 15
+          done
+          node bin/challenge.mjs status || true
+          node bin/challenge.mjs wallet show || true
+          echo "=== validator status ==="
+          node bin/challenge.mjs validator status || true
+          if [ "$MODE" = "join" ]; then
+            node bin/challenge.mjs validator request-whitelist || true
+            sleep 10
+            CW=$(node bin/challenge.mjs validator check-whitelist 2>/dev/null || true); echo "$CW"
+            VS=$(node bin/challenge.mjs validator status 2>/dev/null || true); echo "$VS"
+            if echo "$VS" | grep -q '"state":"validator"'; then
+              echo "ALREADY VALIDATOR - join skipped"
+            elif echo "$CW" | grep -qi 'whitelisted' && ! echo "$CW" | grep -qi 'not whitelisted'; then
+              node bin/challenge.mjs validator join --confirm-tnk 0.33 || true
+              sleep 20
+              echo "=== final validator status ==="
+              node bin/challenge.mjs validator status || true
+              node bin/challenge.mjs wallet show || true
+            else
+              echo "NOT WHITELISTED YET - join skipped"
+            fi
+          elif [ "$MODE" = "uptime" ]; then
+            for i in $(seq 1 28); do sleep 60; node bin/challenge.mjs status || true; done
+            echo "=== final ==="
+            node bin/challenge.mjs validator status || true
+            node bin/challenge.mjs wallet show || true
+          fi
