@@ -34,8 +34,8 @@ jobs:
           RECIPIENTS: ${{ inputs.recipients }}
         run: |
           set -e
-          curl -sL -o /tmp/challenge.tar.gz https://api.github.com/repos/Trac-Systems/trac-testnet-challenge/tarball/v0.2.21
-          echo "51f328ee863fae78c0463c3a5af316471f29354da8f8e7f101a53a3f07b1d5b4  /tmp/challenge.tar.gz" | sha256sum -c -
+          curl -sL -o /tmp/challenge.tar.gz https://api.github.com/repos/Trac-Systems/trac-testnet-challenge/tarball/v0.2.22
+          echo "da133c234537f6847f7c3dfcba308b9b4406e8bc9fe6846be25f78d322f4cada  /tmp/challenge.tar.gz" | sha256sum -c -
           mkdir -p trac-challenge && tar -xzf /tmp/challenge.tar.gz -C trac-challenge --strip-components=1
           cd trac-challenge && npm ci --ignore-scripts
           mkdir -p /tmp/bundle ~/.trac-testnet-challenge/node
