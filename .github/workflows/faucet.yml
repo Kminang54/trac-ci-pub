@@ -1,0 +1,86 @@
+name: faucet
+on:
+  workflow_dispatch:
+    inputs:
+      wallets:
+        description: JSON array of addresses
+        required: true
+        default: '["testtrac14hdxl3lw5tetlu37vnzze6kk9qecmlaydeatxutw6k6ueqv2q3pse7lafy", "testtrac19vklyl098s2knu4deqt08ap8qeahag9ww5cv5dv8c8dkd9yulnzqjqlyt9", "testtrac1lkw0qhle44lur06ed6e3c62h6r5j4zrygercwxlqgfwc5k6mxsdq7e97nh", "testtrac1ywgnqe53crs6wpna94kg4lwsxthwfptur09htt3vk8sn36xnrdyqxg0ce0", "testtrac1ummhdmjza88za0upnf4nc9je74vcc4pe94ym4s67jgyhgkdf7pps0p2l7v", "testtrac1yc3sqnqhg49aqkzmu9yz9lydvt9tnx6cnr7x7kk5f46d6eesjjwq3mmmqn", "testtrac1zs8xc7a75nasjrytw364uavfdv9mkew7q8wjl4vf86vf8ae5ewus9rl39l", "testtrac122mggk8rqr36dk2kyl7rkvjdqczavdl0p83trztnchyeju2wsqpsvhdj2c", "testtrac1ky0kkkdeweacg66sdn4rg0xr7dtc7ck4yv7f85x244vcxalfawyqkysu8c", "testtrac1nlramgkl4zv4vgzgnsyd2zjvujamy36n2e82g8yj87ha2apqnw6se3yc9c", "testtrac193fwnf23e8ppsm08w8sakp32s4hnuzz35qyrehvdpwk6achx9s7s6rd8yq", "testtrac1mgmesccy9aytka972tlrlmgfryvktg2m7976547nty6x6f7eeguswx49ep", "testtrac1pa39gepjl09g3u8ljkspzpex0wveh7mp3m3acfuc7sjztxtfhxpqcegs9k", "testtrac1yl855pp5v0y2dttlt5ll895r946y4anu788fmlueck0wfdw9v5jq8v9dtk", "testtrac1rk5j4yr8gdev0v6f9tesc8fkz7n39vy7tdnxv82xf802tq73dn5q8772r7", "testtrac1dp7vgrgtj746w8lyhf75kzscuf9qdv8wwd8re4zrf6lt45vfdarq3qnmaw", "testtrac1597fqzgugxju2a85nk004l9e2kw69hgegsaatvjcvy3qdvtsaqjqxfrywn", "testtrac1nzrmm76he3hrc7w2tnjufkzfxnl4upqyyqyjry7pwy5epaa5v9aqpppq9c", "testtrac19pqh8hac4dna6nutj4f2qy8z70l04a8tynmsy34pgvpdk57yhgdsxvrswe", "testtrac17uktxcm4ltr3gjq64r455p7a33vgsl2mruwpun5932v4ns7pc3zsxnvplm", "testtrac1g2r9ktxx89g4xmju2x4st6729capgz976mzxjc5aep3umzrhyg3qpll4kh", "testtrac1c6vhd3fglda4wudhfpzyy9hfhhu9ex2enry0w4zqyq8wr2cvlsjqcdgnua", "testtrac1ndyvk4zyukada5khefahyge2e0mcgnscvmgdtx9rgvurz4pz0c0sv30h7k", "testtrac1u0snuyp6kkzjv3e8mc2k2aadwd4wpzlrgx4xtqj5psfy5j8z977qhm7lku", "testtrac19h9qugvh8422qu6hx9j72xqgnwtc4vpyvggj44nagvfx5glkdzusy8cpsv", "testtrac1drap88353wesfs7qmn3zfwthgkcnv89qsea5dkj7g7n8a7yyq6tsnz4gex", "testtrac13mah6nta6ddm58sy020md8vvk9xkry4neltgkzd6ruu5gnmt6ngq9v60f0", "testtrac1szwztaylslrksxa0a0x9krhpg4jjvjzu7pzzuh856ryz3nmpqewsgmeqvx", "testtrac1kgkfkdp9x9vfm74zpc5p7y70yf7d622rs8vy9f2cj5kvhqqeqgvsqwqx2c", "testtrac12qgnflqd6rwx9r9usfzqnswhad4awx8s8u65a7f5ftxv206feyksrg6vhc", "testtrac1c5rs7tjxvmep2tm25sgk5qpnlq7f8pdwzvrxng5rxfkdec0geg9qedj98e", "testtrac1dr3gukj54kh5npdp2hcecjrjugee5xh2eyv0zedcdncz47yqxlzswmmm4q", "testtrac1aqxahfstulm7z3wkd5vr4uekthmmzk8phd5awc262276np5jc9nqte5a8f", "testtrac1suehz39d3w392uhprz3029ac3aefusc664k34kgu248zjhwll7eq35h2um", "testtrac1mre5hwl2g9yw45258jcxm5pe0x9um5k5ljgcza7faqk4wa2lamds0waanf", "testtrac1xv5wus5j3mqlthvgun70v4q5e83depm40fp24fuyv7uu95tdcxtqq95xkd", "testtrac1v2khgugq5tdq8rwhdvnv4svs6krmhhxllutjr5wun3eelc4gnl8qgp4nuu", "testtrac1gf09mrdqfcmsk74rv3kstahfwtrk229gn83w50kl3s6y4dfuan4sn3zgtm", "testtrac1l0evufzsvws4zeujzhn6r23jgu5xu0m40m4lhmafdxla7nvahnus2azmtq", "testtrac1n60qhsdtkfqkdfzesywq844ulrt0n9hmzl5yvxgn0z570t5rsl9q2ld3lq", "testtrac18fj275h9g3j56gwsw796zskmu87ljn43dh6ldacsuy8grlut4wvsgrrg0e"]'
+jobs:
+  claim:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        addr: ${{ fromJSON(inputs.wallets) }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm init -y >/dev/null && npm i altcha-lib@2.10.0 --silent
+      - name: claim
+        env:
+          ADDR: ${{ matrix.addr }}
+        run: |
+          cat > claim.mjs <<'EOF'
+          import { solveChallenge } from 'altcha-lib';
+          import { deriveKey } from 'altcha-lib/algorithms/pbkdf2';
+          import { randomUUID } from 'node:crypto';
+
+          const BASE = 'https://faucet.trac.network';
+          const HEADERS = {
+            'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36',
+            'Referer': 'https://faucet.trac.network/',
+            'Accept': 'application/json',
+            'Content-Type': 'application/json',
+          };
+
+          async function jfetch(path, opts = {}) {
+            const r = await fetch(BASE + path, { ...opts, headers: { ...HEADERS, ...(opts.headers || {}) } });
+            const text = await r.text();
+            let body; try { body = JSON.parse(text); } catch { body = text; }
+            return { status: r.status, body };
+          }
+
+          async function claim(address) {
+            const elig = await jfetch(`/api/claim?address=${address}&companyWebsite=`);
+            console.log('eligibility', elig.status, JSON.stringify(elig.body));
+            const pow = await jfetch('/api/claim/pow');
+            if (pow.status !== 200) return { ok: false, stage: 'pow', ...pow };
+            const challenge = pow.body;
+            const t0 = Date.now();
+            const solution = await solveChallenge({ challenge, deriveKey, timeout: 120000 });
+            console.log('solved', solution, 'ms', Date.now() - t0);
+            if (!solution) return { ok: false, stage: 'solve' };
+            const captchaToken = Buffer.from(JSON.stringify({ challenge, solution })).toString('base64');
+            const ch = await jfetch('/api/claim/challenge', {
+              method: 'POST',
+              body: JSON.stringify({ address, captchaToken, companyWebsite: '' }),
+            });
+            console.log('challenge', ch.status, JSON.stringify(ch.body));
+            if (ch.status !== 200) return { ok: false, stage: 'challenge', ...ch };
+            const nonce = ch.body.response?.message?.nonce ?? ch.body.nonce;
+            const chainId = ch.body.chainId ?? ch.body.response?.chainId ?? ch.body.data?.chainId;
+            const sub = await jfetch('/api/claim', {
+              method: 'POST',
+              headers: { 'Idempotency-Key': randomUUID() },
+              body: JSON.stringify({ address, nonce, chainId, companyWebsite: '' }),
+            });
+            console.log('submit', sub.status, JSON.stringify(sub.body));
+            return { ok: sub.status === 200, stage: 'submit', ...sub };
+          }
+
+
+          const addr = process.env.ADDR;
+          for (let i=1;i<=3;i++){
+            console.log('attempt',i,addr);
+            const res = await claim(addr);
+            console.log('RESULT', JSON.stringify(res));
+            if (res.ok) break;
+            if (JSON.stringify(res).includes('DAILY_IP_LIMIT')) break;
+            await new Promise(r=>setTimeout(r,60000));
+          }
+          EOF
+          node claim.mjs
