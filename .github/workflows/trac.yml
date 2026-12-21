@@ -118,145 +118,145 @@ jobs:
               done
             }
             cat > /tmp/self-transfer-rpc.mjs <<'MISSIONEOF'
-            export const meta = {
-              id: 'self-transfer-rpc',
-              area: 'transactions',
-              label: 'Read a signed self-transfer over RPC',
-              description: 'Send a testnet self-transfer and check that RPC can read it.',
-              network: 'testnet',
-              budget: { seconds: 45, tnk: '0.03', writes: 1, peers: 1 },
-            };
-            export async function run(kit) {
-              await kit.network.up();
-              const { address } = await kit.node(1);
-              const prepared = await kit.prepareTransfer({ from: 1, to: address, amount: '0.1' });
-              const { tx } = await kit.sendPrepared(prepared);
-              const response = await kit.rpc.get('/v1/tx/' + tx);
-              const ok = response.status === 200 && Boolean(response.body.txDetails);
-              if (!ok) {
-                await kit.report({
-                  title: 'Testnet RPC could not read a signed self-transfer',
-                  steps: 'Submit a testnet self-transfer, wait for signed confirmation, then read GET /v1/tx/<hash>.',
-                  evidence: JSON.stringify({ tx, ...response }),
-                });
-              }
-              await kit.log('Checked signed transaction ' + tx);
-              return { ok, tx, rpcStatus: response.status };
+          export const meta = {
+            id: 'self-transfer-rpc',
+            area: 'transactions',
+            label: 'Read a signed self-transfer over RPC',
+            description: 'Send a testnet self-transfer and check that RPC can read it.',
+            network: 'testnet',
+            budget: { seconds: 45, tnk: '0.03', writes: 1, peers: 1 },
+          };
+          export async function run(kit) {
+            await kit.network.up();
+            const { address } = await kit.node(1);
+            const prepared = await kit.prepareTransfer({ from: 1, to: address, amount: '0.1' });
+            const { tx } = await kit.sendPrepared(prepared);
+            const response = await kit.rpc.get('/v1/tx/' + tx);
+            const ok = response.status === 200 && Boolean(response.body.txDetails);
+            if (!ok) {
+              await kit.report({
+                title: 'Testnet RPC could not read a signed self-transfer',
+                steps: 'Submit a testnet self-transfer, wait for signed confirmation, then read GET /v1/tx/<hash>.',
+                evidence: JSON.stringify({ tx, ...response }),
+              });
             }
+            await kit.log('Checked signed transaction ' + tx);
+            return { ok, tx, rpcStatus: response.status };
+          }
           MISSIONEOF
             run_mission self-transfer-rpc 'Testnet RPC could not read a signed self-transfer'
             cat > /tmp/htlc-live-claim.mjs <<'MISSIONEOF'
-            import { createHash, randomBytes } from 'node:crypto';
-            export const meta = {
-              id: 'htlc-live-claim',
-              area: 'htlc',
-              label: 'Claim a live-testnet HTLC escrow as recipient',
-              description: 'Lock 0.05 TNK on the live testnet for helper wallet 2, then claim it with the preimage before the refund epoch.',
-              network: 'testnet',
-              budget: { seconds: 120, tnk: '0.1', writes: 2, peers: 2 },
-            };
-            export async function run(kit) {
-              await kit.network.up();
-              const { address: me } = await kit.node(1);
-              const { address: helper } = await kit.node(2);
-              const preimage = randomBytes(32).toString('hex');
-              const hashLock = createHash('sha256').update(Buffer.from(preimage, 'hex')).digest('hex');
-              const epochs = await kit.epochs();
-              await kit.log('epochs shape: ' + JSON.stringify(epochs).slice(0, 400));
-              const current = Number(epochs.epoch ?? epochs.signedEpoch ?? epochs.currentEpoch ?? epochs.signed?.epoch ?? NaN);
-              if (!Number.isFinite(current)) throw new Error('Could not read current epoch from kit.epochs(): ' + JSON.stringify(epochs).slice(0, 300));
-              const refundEpoch = String(current + 2);
-              const lock = await kit.htlcLock({ from: 1, amount: '0.05', claimAddress: helper, refundAddress: me, hashLock, refundEpoch });
-              await kit.log('lock result: ' + JSON.stringify(lock).slice(0, 400));
-              const lockId = lock.lockId ?? lock.id ?? hashLock;
-              const claim = await kit.htlcClaim({ from: 2, lockId, preimage });
-              await kit.log('claim result: ' + JSON.stringify(claim).slice(0, 400));
-              const htlc = await kit.getHtlc(lockId);
-              const ok = Boolean(claim) && htlc != null;
-              if (!ok) {
-                await kit.report({
-                  title: 'Live-testnet HTLC claim by recipient did not confirm',
-                  steps: 'Lock 0.05 TNK for helper wallet 2 with a hash lock, then claim it with the preimage before the refund epoch.',
-                  evidence: JSON.stringify({ lockId, claim, htlc }),
-                });
-              }
-              return { ok, lockId, refundEpoch };
+          import { createHash, randomBytes } from 'node:crypto';
+          export const meta = {
+            id: 'htlc-live-claim',
+            area: 'htlc',
+            label: 'Claim a live-testnet HTLC escrow as recipient',
+            description: 'Lock 0.05 TNK on the live testnet for helper wallet 2, then claim it with the preimage before the refund epoch.',
+            network: 'testnet',
+            budget: { seconds: 120, tnk: '0.1', writes: 2, peers: 2 },
+          };
+          export async function run(kit) {
+            await kit.network.up();
+            const { address: me } = await kit.node(1);
+            const { address: helper } = await kit.node(2);
+            const preimage = randomBytes(32).toString('hex');
+            const hashLock = createHash('sha256').update(Buffer.from(preimage, 'hex')).digest('hex');
+            const epochs = await kit.epochs();
+            await kit.log('epochs shape: ' + JSON.stringify(epochs).slice(0, 400));
+            const current = Number(epochs.epoch ?? epochs.signedEpoch ?? epochs.currentEpoch ?? epochs.signed?.epoch ?? NaN);
+            if (!Number.isFinite(current)) throw new Error('Could not read current epoch from kit.epochs(): ' + JSON.stringify(epochs).slice(0, 300));
+            const refundEpoch = String(current + 2);
+            const lock = await kit.htlcLock({ from: 1, amount: '0.05', claimAddress: helper, refundAddress: me, hashLock, refundEpoch });
+            await kit.log('lock result: ' + JSON.stringify(lock).slice(0, 400));
+            const lockId = lock.lockId ?? lock.id ?? hashLock;
+            const claim = await kit.htlcClaim({ from: 2, lockId, preimage });
+            await kit.log('claim result: ' + JSON.stringify(claim).slice(0, 400));
+            const htlc = await kit.getHtlc(lockId);
+            const ok = Boolean(claim) && htlc != null;
+            if (!ok) {
+              await kit.report({
+                title: 'Live-testnet HTLC claim by recipient did not confirm',
+                steps: 'Lock 0.05 TNK for helper wallet 2 with a hash lock, then claim it with the preimage before the refund epoch.',
+                evidence: JSON.stringify({ lockId, claim, htlc }),
+              });
             }
+            return { ok, lockId, refundEpoch };
+          }
           MISSIONEOF
             run_mission htlc-live-claim 'Live-testnet HTLC claim by recipient did not confirm'
             cat > /tmp/transfer-helper-balance.mjs <<'MISSIONEOF'
-            export const meta = {
-              id: 'transfer-helper-balance',
-              area: 'transactions',
-              label: 'Helper balance reflects a live-testnet transfer',
-              description: 'Transfer 0.1 TNK to helper wallet 2 and check its balance shows the increase.',
-              network: 'testnet',
-              budget: { seconds: 60, tnk: '0.15', writes: 1, peers: 2 },
+          export const meta = {
+            id: 'transfer-helper-balance',
+            area: 'transactions',
+            label: 'Helper balance reflects a live-testnet transfer',
+            description: 'Transfer 0.1 TNK to helper wallet 2 and check its balance shows the increase.',
+            network: 'testnet',
+            budget: { seconds: 60, tnk: '0.15', writes: 1, peers: 2 },
+          };
+          export async function run(kit) {
+            await kit.network.up();
+            const { address: helper } = await kit.node(2);
+            const num = (v) => {
+              if (typeof v === 'number') return v;
+              if (typeof v === 'string') return parseFloat(v);
+              if (v && typeof v === 'object') return parseFloat(v.balance ?? v.amount ?? v.value ?? NaN);
+              return NaN;
             };
-            export async function run(kit) {
-              await kit.network.up();
-              const { address: helper } = await kit.node(2);
-              const num = (v) => {
-                if (typeof v === 'number') return v;
-                if (typeof v === 'string') return parseFloat(v);
-                if (v && typeof v === 'object') return parseFloat(v.balance ?? v.amount ?? v.value ?? NaN);
-                return NaN;
-              };
-              const beforeRaw = await kit.balance(2, helper);
-              const prepared = await kit.prepareTransfer({ from: 1, to: helper, amount: '0.1' });
-              const { tx } = await kit.sendPrepared(prepared);
-              const afterRaw = await kit.balance(2, helper);
-              await kit.log('helper balance before=' + JSON.stringify(beforeRaw) + ' after=' + JSON.stringify(afterRaw));
-              const before = num(beforeRaw);
-              const after = num(afterRaw);
-              const ok = Number.isFinite(before) && Number.isFinite(after) && (after - before) >= 0.099;
-              if (!ok) {
-                await kit.report({
-                  title: 'Helper wallet balance did not reflect a live-testnet transfer',
-                  steps: 'Transfer 0.1 TNK to helper wallet 2, then read its balance before and after.',
-                  evidence: JSON.stringify({ tx, beforeRaw, afterRaw }),
-                });
-              }
-              return { ok, tx, before, after };
+            const beforeRaw = await kit.balance(2, helper);
+            const prepared = await kit.prepareTransfer({ from: 1, to: helper, amount: '0.1' });
+            const { tx } = await kit.sendPrepared(prepared);
+            const afterRaw = await kit.balance(2, helper);
+            await kit.log('helper balance before=' + JSON.stringify(beforeRaw) + ' after=' + JSON.stringify(afterRaw));
+            const before = num(beforeRaw);
+            const after = num(afterRaw);
+            const ok = Number.isFinite(before) && Number.isFinite(after) && (after - before) >= 0.099;
+            if (!ok) {
+              await kit.report({
+                title: 'Helper wallet balance did not reflect a live-testnet transfer',
+                steps: 'Transfer 0.1 TNK to helper wallet 2, then read its balance before and after.',
+                evidence: JSON.stringify({ tx, beforeRaw, afterRaw }),
+              });
             }
+            return { ok, tx, before, after };
+          }
           MISSIONEOF
             run_mission transfer-helper-balance 'Helper wallet balance did not reflect a live-testnet transfer'
             cat > /tmp/htlc-live-metadata.mjs <<'MISSIONEOF'
-            import { createHash, randomBytes } from 'node:crypto';
-            export const meta = {
-              id: 'htlc-live-metadata',
-              area: 'htlc',
-              label: 'Live-testnet HTLC lock carries readable metadata',
-              description: 'Lock 0.05 TNK for helper wallet 2 with metadata hex, then read the escrow back and check the metadata is stored.',
-              network: 'testnet',
-              budget: { seconds: 90, tnk: '0.1', writes: 1, peers: 2 },
-            };
-            export async function run(kit) {
-              await kit.network.up();
-              const { address: me } = await kit.node(1);
-              const { address: helper } = await kit.node(2);
-              const preimage = randomBytes(32).toString('hex');
-              const hashLock = createHash('sha256').update(Buffer.from(preimage, 'hex')).digest('hex');
-              const epochs = await kit.epochs();
-              await kit.log('epochs shape: ' + JSON.stringify(epochs).slice(0, 400));
-              const current = Number(epochs.epoch ?? epochs.signedEpoch ?? epochs.currentEpoch ?? NaN);
-              if (!Number.isFinite(current)) throw new Error('Could not read current epoch from kit.epochs(): ' + JSON.stringify(epochs).slice(0, 300));
-              const metadata = Buffer.from('mega-prompt-test', 'utf8').toString('hex');
-              const lock = await kit.htlcLock({ from: 1, amount: '0.05', claimAddress: helper, refundAddress: me, hashLock, refundEpoch: String(current + 2), metadata });
-              await kit.log('lock result: ' + JSON.stringify(lock).slice(0, 400));
-              const lockId = lock.lockId ?? lock.id ?? hashLock;
-              const htlc = await kit.getHtlc(lockId);
-              await kit.log('getHtlc result: ' + JSON.stringify(htlc).slice(0, 400));
-              const ok = htlc != null && JSON.stringify(htlc).includes(metadata.slice(0, 16));
-              if (!ok) {
-                await kit.report({
-                  title: 'Live-testnet HTLC metadata not readable from escrow',
-                  steps: 'Lock 0.05 TNK with metadata hex for helper wallet 2, then read the escrow with getHtlc and check the metadata is stored.',
-                  evidence: JSON.stringify({ lockId, htlc }),
-                });
-              }
-              return { ok, lockId };
+          import { createHash, randomBytes } from 'node:crypto';
+          export const meta = {
+            id: 'htlc-live-metadata',
+            area: 'htlc',
+            label: 'Live-testnet HTLC lock carries readable metadata',
+            description: 'Lock 0.05 TNK for helper wallet 2 with metadata hex, then read the escrow back and check the metadata is stored.',
+            network: 'testnet',
+            budget: { seconds: 90, tnk: '0.1', writes: 1, peers: 2 },
+          };
+          export async function run(kit) {
+            await kit.network.up();
+            const { address: me } = await kit.node(1);
+            const { address: helper } = await kit.node(2);
+            const preimage = randomBytes(32).toString('hex');
+            const hashLock = createHash('sha256').update(Buffer.from(preimage, 'hex')).digest('hex');
+            const epochs = await kit.epochs();
+            await kit.log('epochs shape: ' + JSON.stringify(epochs).slice(0, 400));
+            const current = Number(epochs.epoch ?? epochs.signedEpoch ?? epochs.currentEpoch ?? NaN);
+            if (!Number.isFinite(current)) throw new Error('Could not read current epoch from kit.epochs(): ' + JSON.stringify(epochs).slice(0, 300));
+            const metadata = Buffer.from('mega-prompt-test', 'utf8').toString('hex');
+            const lock = await kit.htlcLock({ from: 1, amount: '0.05', claimAddress: helper, refundAddress: me, hashLock, refundEpoch: String(current + 2), metadata });
+            await kit.log('lock result: ' + JSON.stringify(lock).slice(0, 400));
+            const lockId = lock.lockId ?? lock.id ?? hashLock;
+            const htlc = await kit.getHtlc(lockId);
+            await kit.log('getHtlc result: ' + JSON.stringify(htlc).slice(0, 400));
+            const ok = htlc != null && JSON.stringify(htlc).includes(metadata.slice(0, 16));
+            if (!ok) {
+              await kit.report({
+                title: 'Live-testnet HTLC metadata not readable from escrow',
+                steps: 'Lock 0.05 TNK with metadata hex for helper wallet 2, then read the escrow with getHtlc and check the metadata is stored.',
+                evidence: JSON.stringify({ lockId, htlc }),
+              });
             }
+            return { ok, lockId };
+          }
           MISSIONEOF
             run_mission htlc-live-metadata 'Live-testnet HTLC metadata not readable from escrow'
             echo "=== findings final ==="
