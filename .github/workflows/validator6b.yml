@@ -1,0 +1,260 @@
+name: validator6b
+on:
+  schedule:
+    - cron: '5 3/6 * * *'
+  workflow_dispatch:
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        wallet: ["21","22","23","24","25","26","27","28","29","30","31","32","33","34","35","36","37","38","39","40","41","49"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: run
+        env:
+          TRAC_BUNDLE_PASS: ${{ secrets.TRAC_BUNDLE_PASS }}
+          WALLET: ${{ matrix.wallet }}
+          MODE: uptime
+          RECIPIENTS: ''
+        run: |
+          set -e
+          curl -sL -o /tmp/challenge.tar.gz https://api.github.com/repos/Trac-Systems/trac-testnet-challenge/tarball/v0.2.23
+          echo "b8a9bbf72372696628e26219d46294f86bde4dc76156bcf92f3493539355534a  /tmp/challenge.tar.gz" | sha256sum -c -
+          mkdir -p trac-challenge && tar -xzf /tmp/challenge.tar.gz -C trac-challenge --strip-components=1
+          cd trac-challenge && npm ci --ignore-scripts
+          mkdir -p /tmp/bundle ~/.trac-testnet-challenge/node
+          printf '%s' "$TRAC_BUNDLE_PASS" > /tmp/pass
+          openssl enc -d -aes-256-cbc -pbkdf2 -in ../trac-bundle.enc -pass file:/tmp/pass | tar -xzf - -C /tmp/bundle
+          cp /tmp/bundle/w${WALLET}.json ~/.trac-testnet-challenge/node/keypair.json
+          chmod 600 ~/.trac-testnet-challenge/node/keypair.json
+          echo "=== key info W$WALLET mode=$MODE ==="
+          node bin/challenge.mjs key info --json
+          if [ "$MODE" = "bughunt" ]; then BUDGET=4; else BUDGET=1; fi
+          node bin/challenge.mjs start --network testnet --tnk-budget $BUDGET
+          for i in $(seq 1 40); do
+            if node bin/challenge.mjs status 2>/dev/null | grep -q '"synced":true'; then echo "SYNCED"; break; fi
+            sleep 15
+          done
+          node bin/challenge.mjs status || true
+          node bin/challenge.mjs wallet show || true
+          echo "=== validator status ==="
+          node bin/challenge.mjs validator status || true
+          if [ "$MODE" = "join" ]; then
+            node bin/challenge.mjs validator request-whitelist || true
+            sleep 10
+            CW=$(node bin/challenge.mjs validator check-whitelist 2>/dev/null || true); echo "$CW"
+            VS=$(node bin/challenge.mjs validator status 2>/dev/null || true); echo "$VS"
+            if echo "$VS" | grep -q '"state":"validator"'; then
+              echo "ALREADY VALIDATOR - join skipped"
+            elif echo "$CW" | grep -qi 'whitelisted' && ! echo "$CW" | grep -qi 'not whitelisted'; then
+              node bin/challenge.mjs validator join --confirm-tnk 0.33 || true
+              sleep 20
+              echo "=== final validator status ==="
+              node bin/challenge.mjs validator status || true
+              node bin/challenge.mjs wallet show || true
+            else
+              echo "NOT WHITELISTED YET - join skipped"
+            fi
+          elif [ "$MODE" = "fund" ]; then
+            for addr in $RECIPIENTS; do
+              echo "=== transfer 0.4 to $addr ==="
+              node bin/challenge.mjs transfer "$addr" 0.4 --confirm-tnk 0.43 || true
+              sleep 15
+              node bin/challenge.mjs wallet show || true
+            done
+          elif [ "$MODE" = "uptime" ]; then
+            for i in $(seq 1 33); do sleep 300; node bin/challenge.mjs status || true; done
+            echo "=== final ==="
+            node bin/challenge.mjs validator status || true
+            node bin/challenge.mjs wallet show || true
+          elif [ "$MODE" = "bughunt" ]; then
+            node bin/challenge.mjs mission settings '{"pluginTnkCap":"3.5"}' || true
+            node bin/challenge.mjs mission quote '{"action":"missions","minutes":5,"skipBuiltIns":true}' | tee /tmp/quote-autopilot.txt || true
+            node bin/challenge.mjs mission autopilot '{"focus":"all","seconds":300,"skipBuiltIns":true,"confirmTnk":"3.5"}' | tee /tmp/autopilot-start.txt || true
+            SPENT=0
+            run_mission() {
+              MID="$1"; TITLE="$2"
+              node bin/challenge.mjs mission write "$MID" "/tmp/$MID.mjs" || true
+              for ATTEMPT in 1 2; do
+                node bin/challenge.mjs findings list > "/tmp/findings-before-$MID-$ATTEMPT.txt" 2>&1 || true
+                BEFORE=$(grep -c -F "$TITLE" "/tmp/findings-before-$MID-$ATTEMPT.txt" || true)
+                node bin/challenge.mjs mission quote "{\"ids\":[\"$MID\"]}" | tee "/tmp/quote-$MID-$ATTEMPT.txt" || true
+                TOTAL=$(node -e "const fs=require('fs');const s=fs.readFileSync(process.argv[1],'utf8');let t='';try{const j=JSON.parse(s);t=j.total||j.quote?.total||'';}catch(e){const m=s.match(/\"total\"\s*:\s*\"([^\"]+)\"/);t=m?m[1]:'';}console.log(t);" "/tmp/quote-$MID-$ATTEMPT.txt")
+                echo "MISSION $MID attempt $ATTEMPT quote=$TOTAL spent_before=$SPENT"
+                if [ -z "$TOTAL" ]; then echo "MISSION $MID SKIP no quote"; return; fi
+                FITS=$(node -e "console.log((parseFloat(process.argv[1])+parseFloat(process.argv[2])<=3.5)?'yes':'no')" "$SPENT" "$TOTAL")
+                if [ "$FITS" != "yes" ]; then echo "MISSION $MID SKIP would exceed cap 3.5"; return; fi
+                node bin/challenge.mjs mission run "$MID" "{\"confirmTnk\":\"$TOTAL\",\"waitSeconds\":300}" | tee "/tmp/run-$MID-$ATTEMPT.txt" || true
+                SPENT=$(node -e "console.log((parseFloat(process.argv[1])+parseFloat(process.argv[2])).toFixed(6))" "$SPENT" "$TOTAL")
+                echo "MISSION $MID attempt $ATTEMPT done spent_cumulative=$SPENT"
+                node bin/challenge.mjs mission show "$MID" || true
+                node bin/challenge.mjs findings list | tee "/tmp/findings-after-$MID-$ATTEMPT.txt" || true
+                AFTER=$(grep -c -F "$TITLE" "/tmp/findings-after-$MID-$ATTEMPT.txt" || true)
+                echo "MISSION $MID attempt $ATTEMPT draft_title_before=$BEFORE after=$AFTER"
+                if [ "$AFTER" -le "$BEFORE" ]; then echo "MISSION $MID no new draft - done"; return; fi
+                if [ "$ATTEMPT" = "2" ]; then
+                  FP=$(grep -oE '[a-f0-9]{64}' "/tmp/findings-after-$MID-$ATTEMPT.txt" | tail -1)
+                  echo "MISSION $MID CONFIRMED TWICE - filing $FP title: $TITLE"
+                  node bin/challenge.mjs findings file "$FP" --confirm || true
+                else
+                  echo "MISSION $MID draft appeared - repeating once to confirm"
+                fi
+              done
+            }
+            cat > /tmp/self-transfer-rpc.mjs <<'MISSIONEOF'
+          export const meta = {
+            id: 'self-transfer-rpc',
+            area: 'transactions',
+            label: 'Read a signed self-transfer over RPC',
+            description: 'Send a testnet self-transfer and check that RPC can read it.',
+            network: 'testnet',
+            budget: { seconds: 45, tnk: '0.03', writes: 1, peers: 1 },
+          };
+          export async function run(kit) {
+            await kit.network.up();
+            const { address } = await kit.node(1);
+            const prepared = await kit.prepareTransfer({ from: 1, to: address, amount: '0.1' });
+            const { tx } = await kit.sendPrepared(prepared);
+            const response = await kit.rpc.get('/v1/tx/' + tx);
+            const ok = response.status === 200 && Boolean(response.body.txDetails);
+            if (!ok) {
+              await kit.report({
+                title: 'Testnet RPC could not read a signed self-transfer',
+                steps: 'Submit a testnet self-transfer, wait for signed confirmation, then read GET /v1/tx/<hash>.',
+                evidence: JSON.stringify({ tx, ...response }),
+              });
+            }
+            await kit.log('Checked signed transaction ' + tx);
+            return { ok, tx, rpcStatus: response.status };
+          }
+          MISSIONEOF
+            run_mission self-transfer-rpc 'Testnet RPC could not read a signed self-transfer'
+            cat > /tmp/htlc-live-claim.mjs <<'MISSIONEOF'
+          import { createHash, randomBytes } from 'node:crypto';
+          export const meta = {
+            id: 'htlc-live-claim',
+            area: 'htlc',
+            label: 'Claim a live-testnet HTLC escrow as recipient',
+            description: 'Lock 0.05 TNK on the live testnet for helper wallet 2, then claim it with the preimage before the refund epoch.',
+            network: 'testnet',
+            budget: { seconds: 120, tnk: '0.1', writes: 2, peers: 2 },
+          };
+          export async function run(kit) {
+            await kit.network.up();
+            const { address: me } = await kit.node(1);
+            const { address: helper } = await kit.node(2);
+            const preimage = randomBytes(32).toString('hex');
+            const hashLock = createHash('sha256').update(Buffer.from(preimage, 'hex')).digest('hex');
+            const epochs = await kit.epochs();
+            await kit.log('epochs shape: ' + JSON.stringify(epochs).slice(0, 400));
+            const current = Number(epochs.epoch ?? epochs.signedEpoch ?? epochs.currentEpoch ?? epochs.signed?.epoch ?? NaN);
+            if (!Number.isFinite(current)) throw new Error('Could not read current epoch from kit.epochs(): ' + JSON.stringify(epochs).slice(0, 300));
+            const refundEpoch = String(current + 2);
+            const lock = await kit.htlcLock({ from: 1, amount: '0.05', claimAddress: helper, refundAddress: me, hashLock, refundEpoch });
+            await kit.log('lock result: ' + JSON.stringify(lock).slice(0, 400));
+            const lockId = lock.lockId ?? lock.id ?? hashLock;
+            const claim = await kit.htlcClaim({ from: 2, lockId, preimage });
+            await kit.log('claim result: ' + JSON.stringify(claim).slice(0, 400));
+            const htlc = await kit.getHtlc(lockId);
+            const ok = Boolean(claim) && htlc != null;
+            if (!ok) {
+              await kit.report({
+                title: 'Live-testnet HTLC claim by recipient did not confirm',
+                steps: 'Lock 0.05 TNK for helper wallet 2 with a hash lock, then claim it with the preimage before the refund epoch.',
+                evidence: JSON.stringify({ lockId, claim, htlc }),
+              });
+            }
+            return { ok, lockId, refundEpoch };
+          }
+          MISSIONEOF
+            run_mission htlc-live-claim 'Live-testnet HTLC claim by recipient did not confirm'
+            cat > /tmp/transfer-helper-balance.mjs <<'MISSIONEOF'
+          export const meta = {
+            id: 'transfer-helper-balance',
+            area: 'transactions',
+            label: 'Helper balance reflects a live-testnet transfer',
+            description: 'Transfer 0.1 TNK to helper wallet 2 and check its balance shows the increase.',
+            network: 'testnet',
+            budget: { seconds: 60, tnk: '0.15', writes: 1, peers: 2 },
+          };
+          export async function run(kit) {
+            await kit.network.up();
+            const { address: helper } = await kit.node(2);
+            const num = (v) => {
+              if (typeof v === 'number') return v;
+              if (typeof v === 'string') return parseFloat(v);
+              if (v && typeof v === 'object') return parseFloat(v.balance ?? v.amount ?? v.value ?? NaN);
+              return NaN;
+            };
+            const beforeRaw = await kit.balance(2, helper);
+            const prepared = await kit.prepareTransfer({ from: 1, to: helper, amount: '0.1' });
+            const { tx } = await kit.sendPrepared(prepared);
+            const afterRaw = await kit.balance(2, helper);
+            await kit.log('helper balance before=' + JSON.stringify(beforeRaw) + ' after=' + JSON.stringify(afterRaw));
+            const before = num(beforeRaw);
+            const after = num(afterRaw);
+            const ok = Number.isFinite(before) && Number.isFinite(after) && (after - before) >= 0.099;
+            if (!ok) {
+              await kit.report({
+                title: 'Helper wallet balance did not reflect a live-testnet transfer',
+                steps: 'Transfer 0.1 TNK to helper wallet 2, then read its balance before and after.',
+                evidence: JSON.stringify({ tx, beforeRaw, afterRaw }),
+              });
+            }
+            return { ok, tx, before, after };
+          }
+          MISSIONEOF
+            run_mission transfer-helper-balance 'Helper wallet balance did not reflect a live-testnet transfer'
+            cat > /tmp/htlc-live-metadata.mjs <<'MISSIONEOF'
+          import { createHash, randomBytes } from 'node:crypto';
+          export const meta = {
+            id: 'htlc-live-metadata',
+            area: 'htlc',
+            label: 'Live-testnet HTLC lock carries readable metadata',
+            description: 'Lock 0.05 TNK for helper wallet 2 with metadata hex, then read the escrow back and check the metadata is stored.',
+            network: 'testnet',
+            budget: { seconds: 90, tnk: '0.1', writes: 1, peers: 2 },
+          };
+          export async function run(kit) {
+            await kit.network.up();
+            const { address: me } = await kit.node(1);
+            const { address: helper } = await kit.node(2);
+            const preimage = randomBytes(32).toString('hex');
+            const hashLock = createHash('sha256').update(Buffer.from(preimage, 'hex')).digest('hex');
+            const epochs = await kit.epochs();
+            await kit.log('epochs shape: ' + JSON.stringify(epochs).slice(0, 400));
+            const current = Number(epochs.epoch ?? epochs.signedEpoch ?? epochs.currentEpoch ?? NaN);
+            if (!Number.isFinite(current)) throw new Error('Could not read current epoch from kit.epochs(): ' + JSON.stringify(epochs).slice(0, 300));
+            const metadata = Buffer.from('mega-prompt-test', 'utf8').toString('hex');
+            const lock = await kit.htlcLock({ from: 1, amount: '0.05', claimAddress: helper, refundAddress: me, hashLock, refundEpoch: String(current + 2), metadata });
+            await kit.log('lock result: ' + JSON.stringify(lock).slice(0, 400));
+            const lockId = lock.lockId ?? lock.id ?? hashLock;
+            const htlc = await kit.getHtlc(lockId);
+            await kit.log('getHtlc result: ' + JSON.stringify(htlc).slice(0, 400));
+            const ok = htlc != null && JSON.stringify(htlc).includes(metadata.slice(0, 16));
+            if (!ok) {
+              await kit.report({
+                title: 'Live-testnet HTLC metadata not readable from escrow',
+                steps: 'Lock 0.05 TNK with metadata hex for helper wallet 2, then read the escrow with getHtlc and check the metadata is stored.',
+                evidence: JSON.stringify({ lockId, htlc }),
+              });
+            }
+            return { ok, lockId };
+          }
+          MISSIONEOF
+            run_mission htlc-live-metadata 'Live-testnet HTLC metadata not readable from escrow'
+            echo "=== findings final ==="
+            node bin/challenge.mjs findings list || true
+            echo "=== mission list final ==="
+            node bin/challenge.mjs mission list || true
+            echo "SPENT_CUMULATIVE_QUOTE=$SPENT"
+            node bin/challenge.mjs wallet show || true
+            node bin/challenge.mjs validator status || true
+          fi
