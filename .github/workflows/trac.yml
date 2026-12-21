@@ -4,7 +4,7 @@ on:
     inputs:
       mode:
         type: choice
-        options: [join, balance, uptime, fund]
+        options: [join, balance, uptime, fund, bughunt]
         default: join
       recipients:
         type: string
@@ -45,7 +45,8 @@ jobs:
           chmod 600 ~/.trac-testnet-challenge/node/keypair.json
           echo "=== key info W$WALLET mode=$MODE ==="
           node bin/challenge.mjs key info --json
-          node bin/challenge.mjs start --network testnet --tnk-budget 1
+          if [ "$MODE" = "bughunt" ]; then BUDGET=4; else BUDGET=1; fi
+          node bin/challenge.mjs start --network testnet --tnk-budget $BUDGET
           for i in $(seq 1 40); do
             if node bin/challenge.mjs status 2>/dev/null | grep -q '"synced":true'; then echo "SYNCED"; break; fi
             sleep 15
@@ -81,5 +82,21 @@ jobs:
             for i in $(seq 1 28); do sleep 60; node bin/challenge.mjs status || true; done
             echo "=== final ==="
             node bin/challenge.mjs validator status || true
+            node bin/challenge.mjs wallet show || true
+          elif [ "$MODE" = "bughunt" ]; then
+            node bin/challenge.mjs mission settings '{"pluginTnkCap":"3.5"}' || true
+            node bin/challenge.mjs mission quote '{"action":"missions","minutes":5,"skipBuiltIns":true}' | tee /tmp/quote.txt || true
+            TOTAL=$(node -e "const fs=require('fs');const s=fs.readFileSync('/tmp/quote.txt','utf8');let t='';try{const j=JSON.parse(s);t=j.total||j.quote?.total||'';}catch(e){const m=s.match(/\"total\"\s*:\s*\"([^\"]+)\"/);t=m?m[1]:'';}console.log(t);")
+            echo "QUOTE_TOTAL=$TOTAL"
+            if [ -n "$TOTAL" ]; then
+              node bin/challenge.mjs mission autopilot "{\"focus\":\"all\",\"seconds\":300,\"skipBuiltIns\":true,\"confirmTnk\":\"$TOTAL\",\"waitSeconds\":300}" | tee /tmp/autopilot.txt || true
+            fi
+            echo "=== findings ==="
+            node bin/challenge.mjs findings list | tee /tmp/findings.txt || true
+            for fp in $(grep -oE '[a-f0-9]{64}' /tmp/findings.txt | sort -u); do
+              echo "=== file finding $fp ==="
+              node bin/challenge.mjs findings file "$fp" --confirm || true
+            done
+            node bin/challenge.mjs findings list || true
             node bin/challenge.mjs wallet show || true
           fi
