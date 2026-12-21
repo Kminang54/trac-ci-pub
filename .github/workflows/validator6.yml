@@ -6,12 +6,12 @@ on:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 355
+    timeout-minutes: 200
     strategy:
       fail-fast: false
-      max-parallel: 10
+      max-parallel: 20
       matrix:
-        wallet: ["1","2","3","4","5","6","7","8","9","10"]
+        wallet: ["1","2","3","4","5","6","7","8","9","10","11","12","13","14","15","16","17","18","19","20"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -70,7 +70,7 @@ jobs:
               node bin/challenge.mjs wallet show || true
             done
           elif [ "$MODE" = "uptime" ]; then
-            for i in $(seq 1 66); do sleep 300; node bin/challenge.mjs status || true; done
+            for i in $(seq 1 33); do sleep 300; node bin/challenge.mjs status || true; done
             echo "=== final ==="
             node bin/challenge.mjs validator status || true
             node bin/challenge.mjs wallet show || true
