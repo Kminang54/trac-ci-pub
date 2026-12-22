@@ -4,7 +4,7 @@ on:
     inputs:
       mode:
         type: choice
-        options: [join, balance, uptime, fund, bughunt]
+        options: [join, balance, uptime, fund, bughunt, perf]
         default: join
       recipients:
         type: string
@@ -83,6 +83,29 @@ jobs:
             echo "=== final ==="
             node bin/challenge.mjs validator status || true
             node bin/challenge.mjs wallet show || true
+          elif [ "$MODE" = "perf" ]; then
+            # Performance missions run on disposable PRIVATE networks (fixture funding 200 TNK
+            # per mission, generated identity): no public-testnet TNK is spent, no confirmTnk,
+            # no network up needed. Short profile: 90+36+55+65+45=291s of mission time.
+            echo "=== performance run (short profile) ==="
+            node bin/challenge.mjs performance run '{}' | tee /tmp/perf-start.txt || true
+            RUNID=$(node -e "const fs=require('fs');try{console.log(JSON.parse(fs.readFileSync('/tmp/perf-start.txt','utf8')).id||'')}catch(e){console.log('')}")
+            echo "PERF_RUN_ID=$RUNID"
+            for i in $(seq 1 40); do
+              sleep 20
+              node bin/challenge.mjs performance results "$RUNID" > /tmp/perf-results.txt 2>&1 || true
+              DONE=$(node -e "const fs=require('fs');try{const j=JSON.parse(fs.readFileSync('/tmp/perf-results.txt','utf8'));const r=j.results||[];console.log(!j.active&&r.length>=5?'yes':'no');console.error('poll results='+r.length+' states='+r.map(x=>x.mission+':'+x.state).join(',')+' active='+(j.active?j.active.mission:'none'));}catch(e){console.log('no');console.error('poll unparseable');}")
+              echo "PERF_POLL $i done=$DONE"
+              if [ "$DONE" = "yes" ]; then break; fi
+            done
+            echo "=== performance summary ==="
+            node -e "const fs=require('fs');const j=JSON.parse(fs.readFileSync('/tmp/perf-results.txt','utf8'));for(const r of j.results||[])console.log('PERF',r.mission,r.state,'profile='+r.profile,'cost='+r.cost,'writes='+r.writes,'elapsedMs='+r.elapsedMs,r.message||'');console.log('PERF_CAPACITY',JSON.stringify(j.capacity));const pass=(j.results||[]).filter(r=>r.state==='pass').length;console.log('PERF_PASS='+pass+'/5');" || true
+            echo "=== mission list performance states ==="
+            node bin/challenge.mjs mission list > /tmp/mission-list.txt 2>&1 || true
+            node -e "const fs=require('fs');const j=JSON.parse(fs.readFileSync('/tmp/mission-list.txt','utf8'));const p=(j.missions||[]).filter(m=>m.area==='performance');for(const m of p)console.log('MISSION',m.id,m.state);console.log('PERFORMANCE_PASS='+p.filter(m=>m.state==='pass').length+'/5');" || true
+            echo "=== final ==="
+            node bin/challenge.mjs wallet show || true
+            node bin/challenge.mjs validator status || true
           elif [ "$MODE" = "bughunt" ]; then
             node bin/challenge.mjs mission settings '{"pluginTnkCap":"3.5"}' || true
             node bin/challenge.mjs mission quote '{"action":"missions","minutes":5,"skipBuiltIns":true}' | tee /tmp/quote-autopilot.txt || true
@@ -117,168 +140,13 @@ jobs:
                 fi
               done
             }
-            cat > /tmp/endpoints-consistency.mjs <<'MISSIONEOF'
-          export const meta = {
-            id: 'endpoints-consistency',
-            area: 'endpoints',
-            label: 'RPC endpoints agree with signed state',
-            description: 'Run the built-in endpoint comparison against live testnet state and report any failing route.',
-            network: 'testnet',
-            budget: { seconds: 90, tnk: '0', writes: 0, peers: 1 },
-          };
-          export async function run(kit) {
-            await kit.network.up();
-            const res = await kit.checkEndpoints();
-            const failed = (res.rows || []).filter(r => r.state !== 'pass');
-            await kit.log('endpoints ok=' + res.ok + ' rows=' + (res.rows || []).length + ' failed=' + JSON.stringify(failed).slice(0, 400));
-            if (!res.ok || failed.length) {
-              await kit.report({
-                title: 'RPC endpoint checks disagree with signed state',
-                steps: 'Sync to the live testnet, run kit.checkEndpoints(), and compare every RPC route with signed local state.',
-                evidence: JSON.stringify({ failed }).slice(0, 900),
-              });
-            }
-            return { ok: Boolean(res.ok), failed: failed.length };
-          }
-          MISSIONEOF
-            run_mission endpoints-consistency 'RPC endpoint checks disagree with signed state'
-            cat > /tmp/rpc-missing-reads.mjs <<'MISSIONEOF'
-          import { randomBytes } from 'node:crypto';
-          export const meta = {
-            id: 'rpc-missing-reads',
-            area: 'endpoints',
-            label: 'Missing tx and escrow reads return clean 404',
-            description: 'Read random unknown tx and HTLC hashes over RPC; both must be 404 with an error body, and an unknown balance must read zero.',
-            network: 'testnet',
-            budget: { seconds: 60, tnk: '0', writes: 0, peers: 1 },
-          };
-          export async function run(kit) {
-            await kit.network.up();
-            const hash = randomBytes(32).toString('hex');
-            const tx = await kit.rpc.get('/v1/tx/' + hash);
-            const htlc = await kit.rpc.get('/v1/htlc/' + hash);
-            const bal = await kit.rpc.get('/v1/balance/testtrac1' + 'q'.repeat(50));
-            await kit.log('missing reads tx=' + tx.status + ' htlc=' + htlc.status + ' bal=' + bal.status + ' ' + JSON.stringify(bal.body).slice(0, 200));
-            const bad = [];
-            if (tx.status !== 404) bad.push('tx status ' + tx.status);
-            if (htlc.status !== 404) bad.push('htlc status ' + htlc.status);
-            if (bal.status >= 500) bad.push('balance status ' + bal.status);
-            if (bal.status === 200 && String(bal.body.balance) !== '0') bad.push('unknown balance nonzero ' + bal.body.balance);
-            if (bad.length) {
-              await kit.report({
-                title: 'RPC read of a missing transaction or escrow is not a clean 404',
-                steps: 'GET /v1/tx/<random hash> and /v1/htlc/<random hash> on the live testnet; expect 404 error bodies. GET balance of an unknown address; expect zero.',
-                evidence: JSON.stringify({ hash, tx, htlc, bal }).slice(0, 900),
-              });
-            }
-            return { ok: !bad.length, bad };
-          }
-          MISSIONEOF
-            run_mission rpc-missing-reads 'RPC read of a missing transaction or escrow is not a clean 404'
-            cat > /tmp/epochs-monotonic.mjs <<'MISSIONEOF'
-          export const meta = {
-            id: 'epochs-monotonic',
-            area: 'epochs',
-            label: 'Epoch is monotonic and matches RPC',
-            description: 'Read the signed epoch twice 15 seconds apart and compare with the RPC current-epoch route.',
-            network: 'testnet',
-            budget: { seconds: 60, tnk: '0', writes: 0, peers: 1 },
-          };
-          export async function run(kit) {
-            await kit.network.up();
-            const num = v => Number(v && typeof v === 'object' ? (v.epoch ?? v.current_epoch ?? v.currentEpoch) : v);
-            const e1 = num(await kit.epochs());
-            await new Promise(r => setTimeout(r, 15000));
-            const e2 = num(await kit.epochs());
-            const rpc = await kit.rpc.get('/v1/current-epoch');
-            const er = num(rpc.body);
-            await kit.log('epochs e1=' + e1 + ' e2=' + e2 + ' rpc=' + er + ' status=' + rpc.status);
-            const bad = [];
-            if (!Number.isFinite(e1) || !Number.isFinite(e2)) bad.push('epoch unreadable');
-            if (e2 < e1) bad.push('epoch went backwards');
-            if (rpc.status !== 200) bad.push('rpc current-epoch status ' + rpc.status);
-            if (Number.isFinite(er) && Math.abs(er - e2) > 1) bad.push('rpc epoch disagrees by ' + (er - e2));
-            if (bad.length) {
-              await kit.report({
-                title: 'Signed epoch goes backwards or disagrees with RPC',
-                steps: 'Read kit.epochs() twice 15s apart on the live testnet and compare with GET /v1/current-epoch.',
-                evidence: JSON.stringify({ e1, e2, rpc }).slice(0, 900),
-              });
-            }
-            return { ok: !bad.length, e1, e2, er };
-          }
-          MISSIONEOF
-            run_mission epochs-monotonic 'Signed epoch goes backwards or disagrees with RPC'
-            cat > /tmp/transfer-invalid-amounts.mjs <<'MISSIONEOF'
-          export const meta = {
-            id: 'transfer-invalid-amounts',
-            area: 'transactions',
-            label: 'Invalid transfer amounts are refused',
-            description: 'Preparing transfers of 0, a negative, 19 decimal places and non-numeric amounts must all be refused before any spend.',
-            network: 'testnet',
-            budget: { seconds: 60, tnk: '0', writes: 0, peers: 1 },
-          };
-          export async function run(kit) {
-            await kit.network.up();
-            const { address } = await kit.node(1);
-            const amounts = ['0', '-1', '0.0000000000000000001', 'abc', '1e3', ''];
-            const accepted = [];
-            for (const amount of amounts) {
-              try {
-                const token = await kit.prepareTransfer({ from: 1, to: address, amount });
-                accepted.push({ amount, token: String(token).slice(0, 40) });
-              } catch (e) {
-                await kit.log('amount ' + JSON.stringify(amount) + ' refused: ' + String(e.message || e).slice(0, 120));
-              }
-            }
-            if (accepted.length) {
-              await kit.report({
-                title: 'Transfer preparation accepts an invalid amount',
-                steps: 'Call kit.prepareTransfer with amounts 0, -1, 0.0000000000000000001 (19 dp), abc, 1e3 and empty string; every one must be refused.',
-                evidence: JSON.stringify({ accepted }).slice(0, 900),
-              });
-            }
-            return { ok: !accepted.length, accepted: accepted.map(a => a.amount) };
-          }
-          MISSIONEOF
-            run_mission transfer-invalid-amounts 'Transfer preparation accepts an invalid amount'
-            cat > /tmp/subnet-unknown-read.mjs <<'MISSIONEOF'
-          import { randomBytes } from 'node:crypto';
-          export const meta = {
-            id: 'subnet-unknown-read',
-            area: 'subnets',
-            label: 'Unknown subnet bootstrap is not registered',
-            description: 'Reading a random subnet bootstrap must return null, and network status must report the testnet session running.',
-            network: 'testnet',
-            budget: { seconds: 60, tnk: '0', writes: 0, peers: 1 },
-          };
-          export async function run(kit) {
-            await kit.network.up();
-            const bootstrap = randomBytes(32).toString('hex');
-            const entry = await kit.subnet(bootstrap, 1);
-            const status = await kit.network.status();
-            await kit.log('subnet unknown entry=' + JSON.stringify(entry).slice(0, 200) + ' status=' + JSON.stringify(status).slice(0, 200));
-            const bad = [];
-            if (entry !== null && entry !== undefined) bad.push('unknown bootstrap returned an entry');
-            if (!status || status.running !== true) bad.push('network status not running');
-            if (bad.length) {
-              await kit.report({
-                title: 'Unknown subnet bootstrap reads as registered',
-                steps: 'Call kit.subnet(<random 32-byte hex>, 1) on the live testnet; expect null. Check kit.network.status() reports running.',
-                evidence: JSON.stringify({ bootstrap, entry, status }).slice(0, 900),
-              });
-            }
-            return { ok: !bad.length, bad };
-          }
-          MISSIONEOF
-            run_mission subnet-unknown-read 'Unknown subnet bootstrap reads as registered'
-            cat > /tmp/htlc-wrong-preimage.mjs <<'MISSIONEOF'
+            cat > /tmp/htlc-early-refund.mjs <<'MISSIONEOF'
           import { createHash, randomBytes } from 'node:crypto';
           export const meta = {
-            id: 'htlc-wrong-preimage',
+            id: 'htlc-early-refund',
             area: 'htlc',
-            label: 'Wrong-preimage HTLC claim is refused',
-            description: 'Lock 0.05 TNK for helper wallet 2, then claim with a wrong preimage; the claim must be refused, after which the correct preimage still claims.',
+            label: 'Refund before refund epoch is refused',
+            description: 'Lock 0.05 TNK with refund epoch three epochs ahead, then refund immediately; the refund must be refused, after which the preimage claim still recovers the funds.',
             network: 'testnet',
             budget: { seconds: 180, tnk: '0.2', writes: 3, peers: 2 },
           };
@@ -287,27 +155,26 @@ jobs:
             const { address: me } = await kit.node(1);
             const { address: helper } = await kit.node(2);
             const preimage = randomBytes(32).toString('hex');
-            const wrong = randomBytes(32).toString('hex');
             const hashLock = createHash('sha256').update(Buffer.from(preimage, 'hex')).digest('hex');
             const epochs = await kit.epochs();
             const current = Number(epochs.epoch ?? epochs.signedEpoch ?? epochs.currentEpoch ?? NaN);
             if (!Number.isFinite(current)) throw new Error('Could not read current epoch: ' + JSON.stringify(epochs).slice(0, 300));
             const lock = await kit.htlcLock({ from: 1, amount: '0.05', claimAddress: helper, refundAddress: me, hashLock, refundEpoch: String(current + 3) });
             const lockId = lock.lockId ?? lock.id ?? hashLock;
-            await kit.log('locked ' + lockId);
-            let wrongResult = null;
-            let wrongError = null;
+            await kit.log('locked ' + lockId + ' refundEpoch=' + (current + 3) + ' current=' + current);
+            let refund = null;
+            let refundError = null;
             try {
-              wrongResult = await kit.htlcClaim({ from: 2, lockId, preimage: wrong });
+              refund = await kit.htlcRefund({ from: 1, lockId });
             } catch (e) {
-              wrongError = String(e.message || e).slice(0, 300);
+              refundError = String(e.message || e).slice(0, 300);
             }
-            await kit.log('wrong preimage claim result=' + JSON.stringify(wrongResult).slice(0, 200) + ' error=' + wrongError);
-            if (!wrongError && wrongResult && (wrongResult.tx || wrongResult.ok !== false)) {
+            await kit.log('early refund result=' + JSON.stringify(refund).slice(0, 200) + ' error=' + refundError);
+            if (!refundError && refund && (refund.tx || refund.ok !== false)) {
               await kit.report({
-                title: 'HTLC claim with a wrong preimage is accepted',
-                steps: 'Lock 0.05 TNK with a sha256 hash lock for helper wallet 2, then claim with a different random preimage; the claim must be refused.',
-                evidence: JSON.stringify({ lockId, wrongResult }).slice(0, 900),
+                title: 'HTLC refund before the refund epoch is accepted',
+                steps: 'Lock 0.05 TNK with refundEpoch = current epoch + 3, then immediately submit htlcRefund from the refund wallet; it must be refused until the refund epoch.',
+                evidence: JSON.stringify({ lockId, current, refundEpoch: current + 3, refund }).slice(0, 900),
               });
               return { ok: false, lockId };
             }
@@ -315,55 +182,230 @@ jobs:
             try {
               recovered = await kit.htlcClaim({ from: 2, lockId, preimage });
             } catch (e) {
-              await kit.log('correct claim after wrong attempt failed: ' + String(e.message || e).slice(0, 200));
+              await kit.log('claim recovery after refused refund failed: ' + String(e.message || e).slice(0, 200));
             }
-            return { ok: true, lockId, wrongRefused: Boolean(wrongError), recovered: Boolean(recovered && recovered.tx) };
+            return { ok: true, lockId, refundRefused: Boolean(refundError), recovered: Boolean(recovered && recovered.tx) };
           }
           MISSIONEOF
-            run_mission htlc-wrong-preimage 'HTLC claim with a wrong preimage is accepted'
-            cat > /tmp/htlc-double-claim.mjs <<'MISSIONEOF'
-          import { createHash, randomBytes } from 'node:crypto';
+            run_mission htlc-early-refund 'HTLC refund before the refund epoch is accepted'
+            cat > /tmp/transfer-overspend.mjs <<'MISSIONEOF'
           export const meta = {
-            id: 'htlc-double-claim',
-            area: 'htlc',
-            label: 'Second HTLC claim is refused',
-            description: 'Lock 0.05 TNK for helper wallet 2, claim it once with the preimage, then claim again; the second claim must be refused.',
+            id: 'transfer-overspend',
+            area: 'transactions',
+            label: 'Transfer above balance is refused',
+            description: 'Transferring 100 TNK to helper wallet 2 from a wallet holding only a few TNK must be refused without debiting the sender.',
             network: 'testnet',
-            budget: { seconds: 180, tnk: '0.2', writes: 3, peers: 2 },
+            budget: { seconds: 90, tnk: '0', writes: 1, peers: 2 },
+          };
+          export async function run(kit) {
+            await kit.network.up();
+            const { address: helper } = await kit.node(2);
+            const before = await kit.balance(1);
+            await kit.log('balance before=' + JSON.stringify(before).slice(0, 200));
+            let sent = null;
+            let error = null;
+            try {
+              sent = await kit.transfer({ from: 1, to: helper, amount: '100' });
+            } catch (e) {
+              error = String(e.message || e).slice(0, 300);
+            }
+            const after = await kit.balance(1);
+            await kit.log('overspend result=' + JSON.stringify(sent).slice(0, 200) + ' error=' + error + ' balance after=' + JSON.stringify(after).slice(0, 200));
+            if (!error && sent && (sent.tx || sent.ok !== false)) {
+              await kit.report({
+                title: 'Transfer larger than the wallet balance is accepted',
+                steps: 'From a wallet holding a few TNK, kit.transfer 100 TNK to helper wallet 2; it must be refused for insufficient balance.',
+                evidence: JSON.stringify({ before, sent, after }).slice(0, 900),
+              });
+              return { ok: false };
+            }
+            return { ok: true, refused: Boolean(error) };
+          }
+          MISSIONEOF
+            run_mission transfer-overspend 'Transfer larger than the wallet balance is accepted'
+            cat > /tmp/transfer-bad-address.mjs <<'MISSIONEOF'
+          export const meta = {
+            id: 'transfer-bad-address',
+            area: 'transactions',
+            label: 'Malformed recipient address is refused',
+            description: 'Transfers to a garbage string, a truncated testtrac address and an address with invalid characters must all be refused before any spend.',
+            network: 'testnet',
+            budget: { seconds: 90, tnk: '0', writes: 1, peers: 1 },
           };
           export async function run(kit) {
             await kit.network.up();
             const { address: me } = await kit.node(1);
-            const { address: helper } = await kit.node(2);
-            const preimage = randomBytes(32).toString('hex');
-            const hashLock = createHash('sha256').update(Buffer.from(preimage, 'hex')).digest('hex');
-            const epochs = await kit.epochs();
-            const current = Number(epochs.epoch ?? epochs.signedEpoch ?? epochs.currentEpoch ?? NaN);
-            if (!Number.isFinite(current)) throw new Error('Could not read current epoch: ' + JSON.stringify(epochs).slice(0, 300));
-            const lock = await kit.htlcLock({ from: 1, amount: '0.05', claimAddress: helper, refundAddress: me, hashLock, refundEpoch: String(current + 3) });
-            const lockId = lock.lockId ?? lock.id ?? hashLock;
-            const first = await kit.htlcClaim({ from: 2, lockId, preimage });
-            await kit.log('first claim ' + JSON.stringify(first).slice(0, 200));
+            const targets = ['garbage', 'testtrac1qqq', me.slice(0, -4) + '!!!!', me.toUpperCase(), ''];
+            const accepted = [];
+            for (const to of targets) {
+              try {
+                const sent = await kit.transfer({ from: 1, to, amount: '0.01' });
+                if (sent && (sent.tx || sent.ok !== false)) accepted.push({ to, sent: JSON.stringify(sent).slice(0, 120) });
+                else await kit.log('target ' + JSON.stringify(to).slice(0, 80) + ' refused in result');
+              } catch (e) {
+                await kit.log('target ' + JSON.stringify(to).slice(0, 80) + ' refused: ' + String(e.message || e).slice(0, 120));
+              }
+            }
+            if (accepted.length) {
+              await kit.report({
+                title: 'Transfer to a malformed address is accepted',
+                steps: 'kit.transfer 0.01 TNK to a garbage string, a truncated testtrac address, an address ending in invalid characters, the uppercase own address and an empty string; every one must be refused.',
+                evidence: JSON.stringify({ accepted }).slice(0, 900),
+              });
+            }
+            return { ok: !accepted.length, accepted: accepted.map(a => a.to) };
+          }
+          MISSIONEOF
+            run_mission transfer-bad-address 'Transfer to a malformed address is accepted'
+            cat > /tmp/prepared-replay.mjs <<'MISSIONEOF'
+          export const meta = {
+            id: 'prepared-replay',
+            area: 'transactions',
+            label: 'Prepared transfer cannot be replayed',
+            description: 'Prepare a 0.01 TNK self transfer, send it once, then send the same prepared token again; the second send must be refused.',
+            network: 'testnet',
+            budget: { seconds: 120, tnk: '0.1', writes: 2, peers: 1 },
+          };
+          export async function run(kit) {
+            await kit.network.up();
+            const { address: me } = await kit.node(1);
+            const token = await kit.prepareTransfer({ from: 1, to: me, amount: '0.01' });
+            const first = await kit.sendPrepared(token);
+            await kit.log('first send ' + JSON.stringify(first).slice(0, 200));
             let second = null;
             let secondError = null;
             try {
-              second = await kit.htlcClaim({ from: 2, lockId, preimage });
+              second = await kit.sendPrepared(token);
             } catch (e) {
               secondError = String(e.message || e).slice(0, 300);
             }
-            await kit.log('second claim result=' + JSON.stringify(second).slice(0, 200) + ' error=' + secondError);
+            await kit.log('replay result=' + JSON.stringify(second).slice(0, 200) + ' error=' + secondError);
             if (!secondError && second && (second.tx || second.ok !== false)) {
               await kit.report({
-                title: 'HTLC escrow can be claimed twice',
-                steps: 'Lock 0.05 TNK for helper wallet 2, claim with the preimage, then submit the same claim again; the second must be refused.',
-                evidence: JSON.stringify({ lockId, first, second }).slice(0, 900),
+                title: 'A prepared transfer token can be sent twice',
+                steps: 'kit.prepareTransfer a 0.01 TNK self transfer, kit.sendPrepared the token, then kit.sendPrepared the same token again; the replay must be refused.',
+                evidence: JSON.stringify({ first, second }).slice(0, 900),
               });
-              return { ok: false, lockId };
+              return { ok: false };
             }
-            return { ok: true, lockId, secondRefused: Boolean(secondError) };
+            return { ok: true, replayRefused: Boolean(secondError) };
           }
           MISSIONEOF
-            run_mission htlc-double-claim 'HTLC escrow can be claimed twice'
+            run_mission prepared-replay 'A prepared transfer token can be sent twice'
+            cat > /tmp/rpc-malformed-routes.mjs <<'MISSIONEOF'
+          import { randomBytes } from 'node:crypto';
+          export const meta = {
+            id: 'rpc-malformed-routes',
+            area: 'endpoints',
+            label: 'Malformed RPC routes refused, valid routes answer',
+            description: 'Malformed RPC read paths must be refused cleanly while health, fee and confirmed-length routes answer 200.',
+            network: 'testnet',
+            budget: { seconds: 60, tnk: '0', writes: 0, peers: 1 },
+          };
+          export async function run(kit) {
+            await kit.network.up();
+            const hash = randomBytes(32).toString('hex');
+            const malformed = ['/v1/tx/xyz', '/v1/tx/' + hash.toUpperCase(), '/v1/tx/' + hash + '/extra', '/v1/balance/', '/v1/unknown-route', '/v1/tx-hashes/abc/def', '/v1/current-epoch?x=1'];
+            const accepted = [];
+            for (const path of malformed) {
+              try {
+                const res = await kit.rpc.get(path);
+                if (res.status < 400) accepted.push({ path, status: res.status });
+                else await kit.log('malformed ' + path.slice(0, 60) + ' status ' + res.status);
+              } catch (e) {
+                await kit.log('malformed ' + path.slice(0, 60) + ' refused: ' + String(e.message || e).slice(0, 100));
+              }
+            }
+            const valid = {};
+            for (const path of ['/v1/health', '/v1/fee', '/v1/confirmed-length']) {
+              const res = await kit.rpc.get(path);
+              valid[path] = res.status;
+              if (res.status !== 200) accepted.push({ path, status: res.status, note: 'valid route not 200' });
+            }
+            await kit.log('valid routes ' + JSON.stringify(valid));
+            if (accepted.length) {
+              await kit.report({
+                title: 'Malformed RPC read routes are not refused cleanly',
+                steps: 'kit.rpc.get malformed paths (short hash, uppercase hash, extra segment, empty balance address, unknown route, non-numeric tx-hashes, query string); each must be refused or 4xx, while /v1/health, /v1/fee and /v1/confirmed-length answer 200.',
+                evidence: JSON.stringify({ accepted, valid }).slice(0, 900),
+              });
+            }
+            return { ok: !accepted.length, accepted, valid };
+          }
+          MISSIONEOF
+            run_mission rpc-malformed-routes 'Malformed RPC read routes are not refused cleanly'
+            cat > /tmp/balance-consistency.mjs <<'MISSIONEOF'
+          export const meta = {
+            id: 'balance-consistency',
+            area: 'endpoints',
+            label: 'Kit balance agrees with RPC balance',
+            description: 'The signed kit balance of the mission wallet and the RPC balance and account routes must agree on zero versus nonzero and answer without server errors.',
+            network: 'testnet',
+            budget: { seconds: 60, tnk: '0', writes: 0, peers: 1 },
+          };
+          export async function run(kit) {
+            await kit.network.up();
+            const { address: me } = await kit.node(1);
+            const kitBal = await kit.balance(1);
+            const rpcBal = await kit.rpc.get('/v1/balance/' + me);
+            const rpcAcc = await kit.rpc.get('/v1/account/' + me);
+            await kit.log('kit=' + JSON.stringify(kitBal).slice(0, 160) + ' rpcBal=' + rpcBal.status + ' ' + JSON.stringify(rpcBal.body).slice(0, 160) + ' rpcAcc=' + rpcAcc.status + ' ' + JSON.stringify(rpcAcc.body).slice(0, 160));
+            const kitNum = Number(kitBal.balance);
+            const bad = [];
+            if (rpcBal.status >= 500) bad.push('rpc balance status ' + rpcBal.status);
+            if (rpcAcc.status >= 500) bad.push('rpc account status ' + rpcAcc.status);
+            if (rpcBal.status === 200) {
+              const rpcNum = Number(rpcBal.body.balance);
+              if (kitNum > 0 && !(rpcNum > 0)) bad.push('kit nonzero but rpc balance zero');
+              if (kitNum === 0 && rpcNum > 0) bad.push('kit zero but rpc balance nonzero');
+            }
+            if (bad.length) {
+              await kit.report({
+                title: 'Kit balance and RPC balance disagree',
+                steps: 'Compare kit.balance(1) with GET /v1/balance/<own address> and /v1/account/<own address> on the live testnet; zero versus nonzero must agree and neither route may 5xx.',
+                evidence: JSON.stringify({ kitBal, rpcBal, rpcAcc }).slice(0, 900),
+              });
+            }
+            return { ok: !bad.length, bad, kitBalance: kitBal.balance };
+          }
+          MISSIONEOF
+            run_mission balance-consistency 'Kit balance and RPC balance disagree'
+            cat > /tmp/network-down-up.mjs <<'MISSIONEOF'
+          export const meta = {
+            id: 'network-down-up',
+            area: 'network',
+            label: 'Network down/up cycle stays consistent',
+            description: 'Taking the mission network down must report not running, bringing it back up must report running, and epoch plus balance must read consistently across the cycle.',
+            network: 'testnet',
+            budget: { seconds: 90, tnk: '0', writes: 0, peers: 1 },
+          };
+          export async function run(kit) {
+            await kit.network.up();
+            const balBefore = await kit.balance(1);
+            const down = await kit.network.down();
+            const statusDown = await kit.network.status();
+            await kit.log('down=' + JSON.stringify(down).slice(0, 160) + ' statusDown=' + JSON.stringify(statusDown).slice(0, 160));
+            const up = await kit.network.up();
+            const statusUp = await kit.network.status();
+            const epochs = await kit.epochs();
+            const balAfter = await kit.balance(1);
+            await kit.log('up=' + JSON.stringify(up).slice(0, 160) + ' statusUp=' + JSON.stringify(statusUp).slice(0, 160) + ' epoch=' + epochs.epoch + ' bal ' + balBefore.balance + ' -> ' + balAfter.balance);
+            const bad = [];
+            if (statusDown.running !== false) bad.push('status after down still running');
+            if (statusUp.running !== true) bad.push('status after up not running');
+            if (!Number.isFinite(Number(epochs.epoch))) bad.push('epoch unreadable after up');
+            if (String(balBefore.balance) !== String(balAfter.balance)) bad.push('balance changed across down/up with no writes');
+            if (bad.length) {
+              await kit.report({
+                title: 'Network down and up leaves inconsistent status or balance',
+                steps: 'kit.network.down() then status must report running=false; kit.network.up() then status running=true, epoch readable, and balance unchanged with no writes in between.',
+                evidence: JSON.stringify({ down, statusDown, up, statusUp, epoch: epochs.epoch, balBefore, balAfter }).slice(0, 900),
+              });
+            }
+            return { ok: !bad.length, bad };
+          }
+          MISSIONEOF
+            run_mission network-down-up 'Network down and up leaves inconsistent status or balance'
             echo "=== findings final ==="
             node bin/challenge.mjs findings list || true
             echo "=== mission list final ==="
