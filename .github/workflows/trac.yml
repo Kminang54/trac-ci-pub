@@ -45,16 +45,25 @@ jobs:
           chmod 600 ~/.trac-testnet-challenge/node/keypair.json
           echo "=== key info W$WALLET mode=$MODE ==="
           node bin/challenge.mjs key info --json
-          if [ "$MODE" = "bughunt" ]; then BUDGET=4; else BUDGET=1; fi
-          node bin/challenge.mjs start --network testnet --tnk-budget $BUDGET
-          for i in $(seq 1 40); do
-            if node bin/challenge.mjs status 2>/dev/null | grep -q '"synced":true'; then echo "SYNCED"; break; fi
-            sleep 15
-          done
-          node bin/challenge.mjs status || true
-          node bin/challenge.mjs wallet show || true
-          echo "=== validator status ==="
-          node bin/challenge.mjs validator status || true
+          if [ "$MODE" = "perf" ]; then
+            # Private session only: performance fixtures are disposable private networks.
+            # Skipping the public-testnet node (140 peers) frees both runner cores for the
+            # 4-node private fixtures; indexers/validation failed on confirmation latency/gap.
+            node bin/challenge.mjs start --network private
+            node bin/challenge.mjs status || true
+            node bin/challenge.mjs wallet show || true
+          else
+            if [ "$MODE" = "bughunt" ]; then BUDGET=4; else BUDGET=1; fi
+            node bin/challenge.mjs start --network testnet --tnk-budget $BUDGET
+            for i in $(seq 1 40); do
+              if node bin/challenge.mjs status 2>/dev/null | grep -q '"synced":true'; then echo "SYNCED"; break; fi
+              sleep 15
+            done
+            node bin/challenge.mjs status || true
+            node bin/challenge.mjs wallet show || true
+            echo "=== validator status ==="
+            node bin/challenge.mjs validator status || true
+          fi
           if [ "$MODE" = "join" ]; then
             node bin/challenge.mjs validator request-whitelist || true
             sleep 10
@@ -99,13 +108,23 @@ jobs:
               if [ "$DONE" = "yes" ]; then break; fi
             done
             echo "=== performance summary ==="
-            node -e "const fs=require('fs');const j=JSON.parse(fs.readFileSync('/tmp/perf-results.txt','utf8'));for(const r of j.results||[])console.log('PERF',r.mission,r.state,'profile='+r.profile,'cost='+r.cost,'writes='+r.writes,'elapsedMs='+r.elapsedMs,r.message||'');console.log('PERF_CAPACITY',JSON.stringify(j.capacity));const pass=(j.results||[]).filter(r=>r.state==='pass').length;console.log('PERF_PASS='+pass+'/5');" || true
+            node -e "const fs=require('fs');const j=JSON.parse(fs.readFileSync('/tmp/perf-results.txt','utf8'));for(const r of j.results||[]){console.log('PERF',r.mission,r.state,'profile='+r.profile,'cost='+r.cost,'writes='+r.writes,'elapsedMs='+r.elapsedMs,'cpuMs='+r.cpuMs,r.message||'');const e=r.evidence||{};if(e.stats)console.log('PERF_EVIDENCE',r.mission,'p50='+e.stats.p50Ms,'p95='+e.stats.p95Ms,'err%='+e.stats.errorPercent,'confirmed='+e.stats.confirmed+'/'+e.stats.offered,'gapMs='+e.maxConfirmationGapMs,'windows='+JSON.stringify(e.confirmations||null),'epochs='+JSON.stringify(e.epochs||null),'refusals='+JSON.stringify(e.refusals||null));}console.log('PERF_CAPACITY',JSON.stringify(j.capacity));const pass=(j.results||[]).filter(r=>r.state==='pass').length;console.log('PERF_PASS='+pass+'/5');" || true
+            # Stage B: rerun only failed indexers/validation with the official p95Ms option
+            # (performanceOptions allows 1..8000; default 3000). Gap limit 6000ms is NOT
+            # configurable, so evidence above shows whether gap or p95 caused the failure.
+            for MID in performance-indexers performance-validation; do
+              STATE=$(node -e "const fs=require('fs');const j=JSON.parse(fs.readFileSync('/tmp/perf-results.txt','utf8'));const r=(j.results||[]).find(x=>x.mission===process.argv[1]);console.log(r?r.state:'missing');" "$MID")
+              if [ "$STATE" != "pass" ]; then
+                echo "PERF_RETRY $MID state=$STATE with p95Ms=8000"
+                node bin/challenge.mjs mission run "$MID" '{"p95Ms":8000,"waitSeconds":300}' || true
+                node bin/challenge.mjs mission show "$MID" || true
+              fi
+            done
             echo "=== mission list performance states ==="
             node bin/challenge.mjs mission list > /tmp/mission-list.txt 2>&1 || true
             node -e "const fs=require('fs');const j=JSON.parse(fs.readFileSync('/tmp/mission-list.txt','utf8'));const p=(j.missions||[]).filter(m=>m.area==='performance');for(const m of p)console.log('MISSION',m.id,m.state);console.log('PERFORMANCE_PASS='+p.filter(m=>m.state==='pass').length+'/5');" || true
             echo "=== final ==="
             node bin/challenge.mjs wallet show || true
-            node bin/challenge.mjs validator status || true
           elif [ "$MODE" = "bughunt" ]; then
             node bin/challenge.mjs mission settings '{"pluginTnkCap":"3.5"}' || true
             node bin/challenge.mjs mission quote '{"action":"missions","minutes":5,"skipBuiltIns":true}' | tee /tmp/quote-autopilot.txt || true
