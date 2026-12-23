@@ -161,9 +161,9 @@ jobs:
                 fi
               done
             }
-            cat > /tmp/htlc-double-lock-same-hash.mjs <<'MISSIONEOF'
+            cat > /tmp/htlc-refund-early.mjs <<'MISSIONEOF'
           import { createHash, randomBytes } from 'node:crypto';
-          export const meta = { id: 'htlc-double-lock-same-hash', area: 'htlc', label: 'Same hash lock twice handled', description: 'Two HTLC locks with same hashLock must both be claimable or second refused, never stuck.', network: 'testnet', budget: { seconds: 240, tnk: '0.3', writes: 4, peers: 2 } };
+          export const meta = { id: 'htlc-refund-early', area: 'htlc', label: 'Early refund refused', description: 'Refund before refundEpoch must be refused.', network: 'testnet', budget: { seconds: 180, tnk: '0.2', writes: 2, peers: 2 } };
           export async function run(kit) {
             await kit.network.up();
             const { address: me } = await kit.node(1);
@@ -172,105 +172,96 @@ jobs:
             const hashLock = createHash('sha256').update(Buffer.from(preimage, 'hex')).digest('hex');
             const epochs = await kit.epochs();
             const current = Number(epochs.epoch ?? epochs.signedEpoch ?? epochs.currentEpoch ?? NaN);
-            const l1 = await kit.htlcLock({ from: 1, amount: '0.05', claimAddress: helper, refundAddress: me, hashLock, refundEpoch: String(current + 3) });
-            let l2 = null, err2 = null;
-            try { l2 = await kit.htlcLock({ from: 1, amount: '0.05', claimAddress: helper, refundAddress: me, hashLock, refundEpoch: String(current + 3) }); } catch (e) { err2 = String(e.message || e).slice(0, 300); }
-            await kit.log('double lock l1=' + JSON.stringify(l1).slice(0, 150) + ' l2=' + JSON.stringify(l2).slice(0, 150) + ' err2=' + err2);
-            const id1 = l1.lockId ?? l1.id ?? hashLock;
-            let c1 = null; try { c1 = await kit.htlcClaim({ from: 2, lockId: id1, preimage }); } catch (e) { await kit.log('claim1 err ' + String(e.message || e).slice(0, 200)); }
-            if (l2 && !err2) {
-              const id2 = l2.lockId ?? l2.id ?? hashLock;
-              let c2 = null, cerr = null;
-              try { c2 = await kit.htlcClaim({ from: 2, lockId: id2, preimage }); } catch (e) { cerr = String(e.message || e).slice(0, 300); }
-              await kit.log('claim2 res=' + JSON.stringify(c2).slice(0, 150) + ' err=' + cerr);
-              if (cerr || !c2 || !(c2.tx || c2.ok !== false)) {
-                await kit.report({ title: 'Second HTLC lock with same hash is accepted but not claimable', steps: 'Lock twice same hashLock, claim both with preimage; second must be refused at lock or claimable.', evidence: JSON.stringify({ l1, l2, c1, c2, cerr }).slice(0, 900) });
-                return { ok: false };
-              }
-            }
-            return { ok: true };
-          }
-          MISSIONEOF
-            run_mission htlc-double-lock-same-hash 'Second HTLC lock with same hash is accepted but not claimable'
-            cat > /tmp/transfer-huge-amount.mjs <<'MISSIONEOF'
-          export const meta = { id: 'transfer-huge-amount', area: 'transactions', label: 'Huge amount refused', description: 'Transfer 999999999 TNK must be refused.', network: 'testnet', budget: { seconds: 120, tnk: '0.1', writes: 1, peers: 2 } };
-          export async function run(kit) {
-            await kit.network.up();
-            const { address: helper } = await kit.node(2);
-            let res = null, err = null;
-            try { res = await kit.transfer({ from: 1, to: helper, amount: '999999999' }); } catch (e) { err = String(e.message || e).slice(0, 300); }
-            await kit.log('huge transfer res=' + JSON.stringify(res).slice(0, 200) + ' err=' + err);
-            if (!err && res && (res.tx || res.ok !== false)) {
-              await kit.report({ title: 'Huge-amount transfer beyond balance is accepted', steps: 'Transfer 999999999 TNK; must be refused.', evidence: JSON.stringify(res).slice(0, 900) });
-              return { ok: false };
-            }
-            return { ok: true, refused: true };
-          }
-          MISSIONEOF
-            run_mission transfer-huge-amount 'Huge-amount transfer beyond balance is accepted'
-            cat > /tmp/htlc-claim-after-refund.mjs <<'MISSIONEOF'
-          import { createHash, randomBytes } from 'node:crypto';
-          export const meta = { id: 'htlc-claim-after-refund', area: 'htlc', label: 'Claim after refund refused', description: 'After refund epoch and refund, claim with preimage must be refused.', network: 'testnet', budget: { seconds: 300, tnk: '0.2', writes: 3, peers: 2 } };
-          export async function run(kit) {
-            await kit.network.up();
-            const { address: me } = await kit.node(1);
-            const { address: helper } = await kit.node(2);
-            const preimage = randomBytes(32).toString('hex');
-            const hashLock = createHash('sha256').update(Buffer.from(preimage, 'hex')).digest('hex');
-            const epochs = await kit.epochs();
-            const current = Number(epochs.epoch ?? epochs.signedEpoch ?? epochs.currentEpoch ?? NaN);
-            const lock = await kit.htlcLock({ from: 1, amount: '0.05', claimAddress: helper, refundAddress: me, hashLock, refundEpoch: String(current + 1) });
+            const lock = await kit.htlcLock({ from: 1, amount: '0.05', claimAddress: helper, refundAddress: me, hashLock, refundEpoch: String(current + 10) });
             const lockId = lock.lockId ?? lock.id ?? hashLock;
-            let refund = null;
-            for (let i = 0; i < 10 && !refund; i++) {
-              try { const r = await kit.htlcRefund({ from: 1, lockId }); if (r && (r.tx || r.ok !== false)) refund = r; } catch (e) { await kit.log('refund attempt ' + i + ' err ' + String(e.message || e).slice(0, 150)); }
-              if (!refund) await new Promise(r => setTimeout(r, 20000));
-            }
-            if (!refund) { await kit.log('refund never succeeded, inconclusive'); return { ok: true, inconclusive: true }; }
             let res = null, err = null;
-            try { res = await kit.htlcClaim({ from: 2, lockId, preimage }); } catch (e) { err = String(e.message || e).slice(0, 300); }
-            await kit.log('claim after refund res=' + JSON.stringify(res).slice(0, 200) + ' err=' + err);
+            try { res = await kit.htlcRefund({ from: 1, lockId }); } catch (e) { err = String(e.message || e).slice(0, 300); }
+            await kit.log('early refund res=' + JSON.stringify(res).slice(0, 200) + ' err=' + err);
             if (!err && res && (res.tx || res.ok !== false)) {
-              await kit.report({ title: 'HTLC claim after refund is accepted (double spend)', steps: 'Lock refundEpoch+1, refund, then claim with preimage; claim must be refused.', evidence: JSON.stringify({ lockId, refund, res }).slice(0, 900) });
-              return { ok: false, lockId };
+              await kit.report({ title: 'HTLC refund before refund epoch is accepted', steps: 'Lock refundEpoch current+10, refund immediately; must be refused.', evidence: JSON.stringify({ lockId, res }).slice(0, 900) });
+              return { ok: false };
             }
             return { ok: true, refused: true };
           }
           MISSIONEOF
-            run_mission htlc-claim-after-refund 'HTLC claim after refund is accepted (double spend)'
-            cat > /tmp/rpc-unknown-address.mjs <<'MISSIONEOF'
-          export const meta = { id: 'rpc-unknown-address', area: 'endpoints', label: 'Unknown address read clean', description: 'Balance read for nonexistent address must return zero or clean error, not fabricated balance.', network: 'testnet', budget: { seconds: 60, tnk: '0', writes: 0, peers: 1 } };
+            run_mission htlc-refund-early 'HTLC refund before refund epoch is accepted'
+            cat > /tmp/htlc-lock-overspend.mjs <<'MISSIONEOF'
+          import { createHash, randomBytes } from 'node:crypto';
+          export const meta = { id: 'htlc-lock-overspend', area: 'htlc', label: 'Overspend lock refused', description: 'HTLC lock above balance must be refused.', network: 'testnet', budget: { seconds: 120, tnk: '0.1', writes: 1, peers: 2 } };
           export async function run(kit) {
             await kit.network.up();
+            const { address: me } = await kit.node(1);
+            const { address: helper } = await kit.node(2);
+            const hashLock = createHash('sha256').update(randomBytes(32)).digest('hex');
+            const epochs = await kit.epochs();
+            const current = Number(epochs.epoch ?? epochs.signedEpoch ?? epochs.currentEpoch ?? NaN);
             let res = null, err = null;
-            try { res = await kit.rpc('balance/testtrac1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'); } catch (e) { err = String(e.message || e).slice(0, 300); }
-            await kit.log('unknown address res=' + JSON.stringify(res).slice(0, 300) + ' err=' + err);
-            const s = JSON.stringify(res || {});
-            const m = s.match(/"balance"\s*:\s*"?([0-9.]+)/);
-            if (!err && m && parseFloat(m[1]) > 0) {
-              await kit.report({ title: 'Unknown address balance read returns nonzero balance', steps: 'RPC balance for nonexistent address; must be zero or clean error.', evidence: s.slice(0, 900) });
+            try { res = await kit.htlcLock({ from: 1, amount: '999999', claimAddress: helper, refundAddress: me, hashLock, refundEpoch: String(current + 3) }); } catch (e) { err = String(e.message || e).slice(0, 300); }
+            await kit.log('overspend lock res=' + JSON.stringify(res).slice(0, 200) + ' err=' + err);
+            if (!err && res && (res.tx || res.ok !== false)) {
+              await kit.report({ title: 'HTLC lock above balance is accepted', steps: 'Lock 999999 TNK; must be refused.', evidence: JSON.stringify(res).slice(0, 900) });
+              return { ok: false };
+            }
+            return { ok: true, refused: true };
+          }
+          MISSIONEOF
+            run_mission htlc-lock-overspend 'HTLC lock above balance is accepted'
+            cat > /tmp/transfer-self-loop.mjs <<'MISSIONEOF'
+          export const meta = { id: 'transfer-self-loop', area: 'transactions', label: 'Self transfer no gain', description: 'Self transfer must not increase balance beyond fee loss.', network: 'testnet', budget: { seconds: 180, tnk: '0.2', writes: 1, peers: 1 } };
+          export async function run(kit) {
+            await kit.network.up();
+            const { address: me } = await kit.node(1);
+            const before = await kit.balance(1);
+            let res = null, err = null;
+            try { res = await kit.transfer({ from: 1, to: me, amount: '0.1' }); } catch (e) { err = String(e.message || e).slice(0, 300); }
+            await new Promise(r => setTimeout(r, 15000));
+            const after = await kit.balance(1);
+            await kit.log('self transfer before=' + JSON.stringify(before).slice(0, 150) + ' after=' + JSON.stringify(after).slice(0, 150) + ' err=' + err);
+            const b = parseFloat(before.balance ?? before.amount ?? before), a = parseFloat(after.balance ?? after.amount ?? after);
+            if (!err && isFinite(b) && isFinite(a) && a > b + 0.001) {
+              await kit.report({ title: 'Self transfer increases balance', steps: 'Transfer 0.1 to self; balance must not increase.', evidence: JSON.stringify({ before, after, res }).slice(0, 900) });
               return { ok: false };
             }
             return { ok: true };
           }
           MISSIONEOF
-            run_mission rpc-unknown-address 'Unknown address balance read returns nonzero balance'
-            cat > /tmp/transfer-scientific-notation.mjs <<'MISSIONEOF'
-          export const meta = { id: 'transfer-scientific-notation', area: 'transactions', label: 'Scientific notation amount handled', description: 'Transfer amount 1e3 must be refused or parsed as exactly 1000 and refused for balance, never misparsed small.', network: 'testnet', budget: { seconds: 120, tnk: '0.1', writes: 1, peers: 2 } };
+            run_mission transfer-self-loop 'Self transfer increases balance'
+            cat > /tmp/rpc-epoch-negative.mjs <<'MISSIONEOF'
+          export const meta = { id: 'rpc-epoch-negative', area: 'epochs', label: 'Negative epoch read clean', description: 'Epoch -1 read must error cleanly, not fabricate data.', network: 'testnet', budget: { seconds: 60, tnk: '0', writes: 0, peers: 1 } };
+          export async function run(kit) {
+            await kit.network.up();
+            let res = null, err = null;
+            try { res = await kit.rpc('epoch/-1'); } catch (e) { err = String(e.message || e).slice(0, 300); }
+            await kit.log('negative epoch res=' + JSON.stringify(res).slice(0, 300) + ' err=' + err);
+            const s = JSON.stringify(res || {});
+            if (!err && res && !/error|invalid|not found/i.test(s) && s.length > 20) {
+              await kit.report({ title: 'Negative epoch read returns fabricated data', steps: 'RPC epoch/-1; must error cleanly.', evidence: s.slice(0, 900) });
+              return { ok: false };
+            }
+            return { ok: true };
+          }
+          MISSIONEOF
+            run_mission rpc-epoch-negative 'Negative epoch read returns fabricated data'
+            cat > /tmp/transfer-uppercase-address.mjs <<'MISSIONEOF'
+          export const meta = { id: 'transfer-uppercase-address', area: 'transactions', label: 'Uppercase address handled', description: 'Transfer to uppercase address must be refused or credited to same wallet, never lost to different wallet.', network: 'testnet', budget: { seconds: 180, tnk: '0.2', writes: 1, peers: 2 } };
           export async function run(kit) {
             await kit.network.up();
             const { address: helper } = await kit.node(2);
+            const before = await kit.balance(2);
             let res = null, err = null;
-            try { res = await kit.transfer({ from: 1, to: helper, amount: '1e3' }); } catch (e) { err = String(e.message || e).slice(0, 300); }
-            await kit.log('scientific transfer res=' + JSON.stringify(res).slice(0, 250) + ' err=' + err);
-            if (!err && res && (res.tx || res.ok !== false)) {
-              await kit.report({ title: 'Scientific-notation transfer amount is accepted', steps: 'Transfer amount 1e3; must be refused (parse or balance).', evidence: JSON.stringify(res).slice(0, 900) });
+            try { res = await kit.transfer({ from: 1, to: helper.toUpperCase(), amount: '0.05' }); } catch (e) { err = String(e.message || e).slice(0, 300); }
+            await new Promise(r => setTimeout(r, 15000));
+            const after = await kit.balance(2);
+            await kit.log('uppercase transfer before=' + JSON.stringify(before).slice(0, 120) + ' after=' + JSON.stringify(after).slice(0, 120) + ' err=' + err);
+            const b = parseFloat(before.balance ?? before.amount ?? before), a = parseFloat(after.balance ?? after.amount ?? after);
+            if (!err && res && (res.tx || res.ok !== false) && isFinite(b) && isFinite(a) && a <= b + 0.001) {
+              await kit.report({ title: 'Transfer to uppercase address accepted but not credited', steps: 'Transfer 0.05 to uppercase helper address; must be refused or credited.', evidence: JSON.stringify({ helper, before, after, res }).slice(0, 900) });
               return { ok: false };
             }
-            return { ok: true, refused: true };
+            return { ok: true };
           }
           MISSIONEOF
-            run_mission transfer-scientific-notation 'Scientific-notation transfer amount is accepted'
+            run_mission transfer-uppercase-address 'Transfer to uppercase address accepted but not credited'
             echo "=== findings final ==="
             node bin/challenge.mjs findings list || true
             echo "=== mission list final ==="
@@ -290,7 +281,7 @@ jobs:
                 { title: 'HTLC escrow never readable after lock', mission: 'htlc-claim', steps: pre + 'Lock HTLC, then read escrow state. Expected: escrow readable. Actual: escrow never readable after lock. Originally issue #1242.', evidence: pre + 'Original report #1242 (5 Dec 2026), live testnet.' },
                 { title: 'Validator refuses valid txs NODE_HAS_NO_WRITE_ACCESS', mission: 'htlc-claim', steps: pre + 'Submit valid transactions on live testnet. Expected: accepted. Actual: intermittent RESULT_CODE_NODE_HAS_NO_WRITE_ACCESS refusal. Originally issue #1343.', evidence: pre + 'Original report #1343; signature seen 13 times in mission runs.' },
                 { title: 'Intermittently refuses TX_INVALID_PAYLOAD', mission: 'htlc-claim', steps: pre + 'Submit valid payload transactions. Expected: accepted. Actual: intermittent RESULT_CODE_TX_INVALID_PAYLOAD refusal. Originally issue #1356.', evidence: pre + 'Original report #1356; signature seen 7 times in mission runs.' },
-                { title: 'HTLC escrow refunds never returned after failed mission', mission: 'htlc-claim', steps: pre + 'HTLC lock in a mission that fails/blocks, wait past refund epoch. Expected: escrow refund returned. Actual: refunds never returned (0 refunds observed through 23 Dec 2026, cleanupPending 0). Originally issue #1368.', evidence: pre + 'Original report #1368; balance checks through 23 Dec show no escrow refunds returned.' },
+                { title: 'HTLC escrow refund is never returned after a failed or blocked mission', mission: 'htlc-claim', steps: pre + 'HTLC lock in a mission that fails/blocks, wait past refund epoch. Expected: escrow refund returned. Actual: refunds never returned (0 refunds observed through 23 Dec 2026, cleanupPending 0). Originally issue #1368.', evidence: pre + 'Original report #1368; balance checks through 23 Dec show no escrow refunds returned.' },
               ];
               F.forEach((f, i) => { require('fs').writeFileSync('/tmp/finding-' + i + '.json', JSON.stringify({ title: f.title, repro: { mission: f.mission, steps: f.steps }, evidence: f.evidence, security: false })); });
             "
