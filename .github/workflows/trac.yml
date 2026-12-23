@@ -290,11 +290,11 @@ jobs:
                 { title: 'HTLC escrow never readable after lock', mission: 'htlc-claim', steps: pre + 'Lock HTLC, then read escrow state. Expected: escrow readable. Actual: escrow never readable after lock. Originally issue #1242.', evidence: pre + 'Original report #1242 (5 Dec 2026), live testnet.' },
                 { title: 'Validator refuses valid txs NODE_HAS_NO_WRITE_ACCESS', mission: 'htlc-claim', steps: pre + 'Submit valid transactions on live testnet. Expected: accepted. Actual: intermittent RESULT_CODE_NODE_HAS_NO_WRITE_ACCESS refusal. Originally issue #1343.', evidence: pre + 'Original report #1343; signature seen 13 times in mission runs.' },
                 { title: 'Intermittently refuses TX_INVALID_PAYLOAD', mission: 'htlc-claim', steps: pre + 'Submit valid payload transactions. Expected: accepted. Actual: intermittent RESULT_CODE_TX_INVALID_PAYLOAD refusal. Originally issue #1356.', evidence: pre + 'Original report #1356; signature seen 7 times in mission runs.' },
-                { title: 'HTLC escrow refunds never returned after failed mission', mission: 'htlc-refund', steps: pre + 'HTLC lock in a mission that fails/blocks, wait past refund epoch. Expected: escrow refund returned. Actual: refunds never returned (0 refunds observed through 23 Dec 2026, cleanupPending 0). Originally issue #1368.', evidence: pre + 'Original report #1368; balance checks through 23 Dec show no escrow refunds returned.' },
+                { title: 'HTLC escrow refunds never returned after failed mission', mission: 'htlc-claim', steps: pre + 'HTLC lock in a mission that fails/blocks, wait past refund epoch. Expected: escrow refund returned. Actual: refunds never returned (0 refunds observed through 23 Dec 2026, cleanupPending 0). Originally issue #1368.', evidence: pre + 'Original report #1368; balance checks through 23 Dec show no escrow refunds returned.' },
               ];
               F.forEach((f, i) => { require('fs').writeFileSync('/tmp/finding-' + i + '.json', JSON.stringify({ title: f.title, repro: { mission: f.mission, steps: f.steps }, evidence: f.evidence, security: false })); });
             "
-            for i in 0 1 2 3 4; do
+            for i in 4; do
               echo "=== finding $i create ==="
               node bin/challenge.mjs findings create "$(cat /tmp/finding-$i.json)" | tee /tmp/fc-$i.txt || true
               FP=$(grep -oE '[a-f0-9]{64}' /tmp/fc-$i.txt | head -1 || true)
