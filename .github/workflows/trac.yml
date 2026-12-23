@@ -172,7 +172,7 @@ jobs:
             const hashLock = createHash('sha256').update(Buffer.from(preimage, 'hex')).digest('hex');
             const epochs = await kit.epochs();
             const current = Number(epochs.epoch ?? epochs.signedEpoch ?? epochs.currentEpoch ?? NaN);
-            const lock = await kit.htlcLock({ from: 1, amount: '0.05', claimAddress: helper, refundAddress: me, hashLock, refundEpoch: String(current + 5) });
+            const lock = await kit.htlcLock({ from: 1, amount: '0.05', claimAddress: helper, refundAddress: me, hashLock, refundEpoch: String(current + 2) });
             const lockId = lock.lockId ?? lock.id ?? hashLock;
             let res = null, err = null;
             try { res = await kit.htlcClaim({ from: 2, lockId, preimage: '' }); } catch (e) { err = String(e.message || e).slice(0, 300); }
@@ -237,7 +237,7 @@ jobs:
             const epochs = await kit.epochs();
             const current = Number(epochs.epoch ?? epochs.signedEpoch ?? epochs.currentEpoch ?? NaN);
             let lock = null, lerr = null;
-            try { lock = await kit.htlcLock({ from: 1, amount: '0.05', claimAddress: me, refundAddress: me, hashLock, refundEpoch: String(current + 5) }); } catch (e) { lerr = String(e.message || e).slice(0, 300); }
+            try { lock = await kit.htlcLock({ from: 1, amount: '0.05', claimAddress: me, refundAddress: me, hashLock, refundEpoch: String(current + 2) }); } catch (e) { lerr = String(e.message || e).slice(0, 300); }
             if (lerr) { await kit.log('same claim/refund lock refused ' + lerr); return { ok: true, refused: true }; }
             const lockId = lock.lockId ?? lock.id ?? hashLock;
             let res = null, err = null;
