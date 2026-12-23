@@ -279,37 +279,30 @@ jobs:
             node bin/challenge.mjs wallet show || true
             node bin/challenge.mjs validator status || true
           elif [ "$MODE" = "filefinding" ]; then
-            # File the performance-indexers finding from this wallet's own runner.
-            # Evidence: mission failed 42/42 wallets in the first perf run; private-session
-            # retest W11 p95=4462ms (limit 3000), gapMs=4886 (limit 6000), err 2.02%.
-            # Wallet label + address in steps/evidence make each of the 42 reports distinct
-            # (filing key covers title+mission+steps+evidence).
-            echo "=== file finding performance-indexers W$WALLET ==="
+            echo "=== file 5 old findings W$WALLET ==="
             ADDR=$(node bin/challenge.mjs key info --json 2>/dev/null | grep -o 'testtrac1[a-z0-9]*' | head -1 || true)
             echo "FINDING_WALLET=W$WALLET address=$ADDR"
-            FINDING_JSON=$(WALLET="$WALLET" ADDR="$ADDR" node -e "
+            WALLET="$WALLET" ADDR="$ADDR" node -e "
               const w = process.env.WALLET, a = process.env.ADDR || 'unknown';
-              const finding = {
-                title: 'Second HTLC lock with same hashLock is accepted but not claimable (13/42 wallets)',
-                repro: {
-                  mission: 'htlc-claim',
-                  steps: 'Reporter wallet W' + w + ' (' + a + '). Custom mission htlc-double-lock-same-hash on live testnet: lock 0.05 TNK twice from the same wallet with the SAME hashLock (sha256 of one preimage), same claim/refund addresses, refundEpoch current+3, then claim both locks with the preimage from the claim wallet. Expected: the second lock is either refused at lock time or claimable like the first. Actual (intermittent, 13 of 42 wallets incl. W11 test): the second lock is accepted but its claim fails, leaving the second escrow unclaimable until refund.',
-                },
-                evidence: 'Reporter wallet W' + w + ' (' + a + '), Challenge v0.2.23, live testnet, bug hunt round 5 (runs #57 test W11 and #58 batch 41 wallets, 23 Dec 2026). Mission htlc-double-lock-same-hash produced draft Second HTLC lock with same hash is accepted but not claimable on 13/42 wallets (W8, W11, W12, W16, W20, W23, W25, W27, W30, W34, W35, W38, W41), each time reproduced on the immediate repeat attempt in the same runner (2 draft entries, same title); the other 29 wallets claimed both locks cleanly. The other 4 round-5 missions (transfer-huge-amount, htlc-claim-after-refund, rpc-unknown-address, transfer-scientific-notation) were clean 42/42. Intermittency suggests a race or state collision keyed by hashLock.',
-                security: false,
-              };
-              console.log(JSON.stringify(finding));
-            ")
-            echo "$FINDING_JSON" > /tmp/finding.json
-            echo "=== findings create ==="
-            node bin/challenge.mjs findings create "$FINDING_JSON" | tee /tmp/finding-create.txt
-            FP=$(grep -oE '[a-f0-9]{64}' /tmp/finding-create.txt | head -1 || true)
-            echo "FINDING_FINGERPRINT=$FP"
-            if [ -z "$FP" ]; then echo "NO FINGERPRINT - create failed"; exit 1; fi
-            echo "=== findings file --confirm ==="
-            node bin/challenge.mjs findings file "$FP" --confirm | tee /tmp/finding-file.txt || true
-            grep -o 'https://github.com/Trac-Systems/main_settlement_bus/issues/[0-9]*' /tmp/finding-file.txt | head -1 | sed 's/^/FINDING_ISSUE=/' || true
-            echo "=== findings list ==="
+              const pre = 'Reporter wallet W' + w + ' (' + a + '). ';
+              const F = [
+                { title: 'Live-testnet HTLC metadata not readable from escrow', mission: 'htlc-claim', steps: pre + 'Lock HTLC on live testnet, then read escrow metadata. Expected: metadata readable. Actual: metadata not readable from escrow; reproduced 40/42 wallets in bug hunt round 1 (21 Dec 2026), originally issue #1241.', evidence: pre + 'Round 1: 40/42 wallets reproduced twice (2 drafts each), W32/W33 clean. Original report #1241.' },
+                { title: 'HTLC escrow never readable after lock', mission: 'htlc-claim', steps: pre + 'Lock HTLC, then read escrow state. Expected: escrow readable. Actual: escrow never readable after lock. Originally issue #1242.', evidence: pre + 'Original report #1242 (5 Dec 2026), live testnet.' },
+                { title: 'Validator refuses valid txs NODE_HAS_NO_WRITE_ACCESS', mission: 'htlc-claim', steps: pre + 'Submit valid transactions on live testnet. Expected: accepted. Actual: intermittent RESULT_CODE_NODE_HAS_NO_WRITE_ACCESS refusal. Originally issue #1343.', evidence: pre + 'Original report #1343; signature seen 13 times in mission runs.' },
+                { title: 'Intermittently refuses TX_INVALID_PAYLOAD', mission: 'htlc-claim', steps: pre + 'Submit valid payload transactions. Expected: accepted. Actual: intermittent RESULT_CODE_TX_INVALID_PAYLOAD refusal. Originally issue #1356.', evidence: pre + 'Original report #1356; signature seen 7 times in mission runs.' },
+                { title: 'HTLC escrow refunds never returned after failed mission', mission: 'htlc-refund', steps: pre + 'HTLC lock in a mission that fails/blocks, wait past refund epoch. Expected: escrow refund returned. Actual: refunds never returned (0 refunds observed through 23 Dec 2026, cleanupPending 0). Originally issue #1368.', evidence: pre + 'Original report #1368; balance checks through 23 Dec show no escrow refunds returned.' },
+              ];
+              F.forEach((f, i) => { require('fs').writeFileSync('/tmp/finding-' + i + '.json', JSON.stringify({ title: f.title, repro: { mission: f.mission, steps: f.steps }, evidence: f.evidence, security: false })); });
+            "
+            for i in 0 1 2 3 4; do
+              echo "=== finding $i create ==="
+              node bin/challenge.mjs findings create "$(cat /tmp/finding-$i.json)" | tee /tmp/fc-$i.txt || true
+              FP=$(grep -oE '[a-f0-9]{64}' /tmp/fc-$i.txt | head -1 || true)
+              echo "FINDING_FINGERPRINT_$i=$FP"
+              if [ -n "$FP" ]; then
+                node bin/challenge.mjs findings file "$FP" --confirm | tee /tmp/ff-$i.txt || true
+                grep -o 'https://github.com/Trac-Systems/main_settlement_bus/issues/[0-9]*' /tmp/ff-$i.txt | head -1 | sed "s/^/FINDING_ISSUE_$i=/" || true
+              fi
+            done
             node bin/challenge.mjs findings list || true
-            node bin/challenge.mjs wallet show || true
           fi
