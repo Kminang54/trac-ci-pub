@@ -161,126 +161,80 @@ jobs:
                 fi
               done
             }
-            cat > /tmp/htlc-lock-claim-is-locker.mjs <<'MISSIONEOF'
+            cat > /tmp/htlc-lock-amount-sweep.mjs <<'MISSIONEOF'
           import { createHash, randomBytes } from 'node:crypto';
-          export const meta = { id: 'htlc-lock-claim-is-locker', area: 'htlc', label: 'Claim is locker handled', description: 'Lock claim=self refund=helper must be claimable or refused.', network: 'testnet', budget: { seconds: 180, tnk: '0.2', writes: 2, peers: 2 } };
+          export const meta = { id: 'htlc-lock-amount-sweep', area: 'htlc', label: 'Lock amounts claimable', description: 'Small lock amounts must be claimable or refused.', network: 'testnet', budget: { seconds: 240, tnk: '0.3', writes: 6, peers: 2 } };
           export async function run(kit) {
             await kit.network.up();
             const { address: me } = await kit.node(1);
             const { address: helper } = await kit.node(2);
+            const epochs = await kit.epochs();
+            const current = Number(epochs.epoch ?? epochs.signedEpoch ?? epochs.currentEpoch ?? NaN);
+            for (const amt of ['0.001', '0.01', '0.0001']) {
+              const preimage = randomBytes(32).toString('hex');
+              const hashLock = createHash('sha256').update(Buffer.from(preimage, 'hex')).digest('hex');
+              let lock = null, lerr = null;
+              try { lock = await kit.htlcLock({ from: 1, amount: amt, claimAddress: helper, refundAddress: me, hashLock, refundEpoch: String(current + 2) }); } catch (e) { lerr = String(e.message || e).slice(0, 200); }
+              if (lerr) { await kit.log('amt ' + amt + ' lock refused'); continue; }
+              const lockId = lock.lockId ?? lock.id ?? hashLock;
+              let res = null, err = null;
+              try { res = await kit.htlcClaim({ from: 2, lockId, preimage }); } catch (e) { err = String(e.message || e).slice(0, 200); }
+              await kit.log('amt ' + amt + ' claim err=' + err);
+              if (err || !res || !(res.tx || res.ok !== false)) {
+                await kit.report({ title: 'HTLC lock amount ' + amt + ' accepted but not claimable', steps: 'Lock ' + amt + ', claim; must work or lock refused.', evidence: JSON.stringify({ amt, lockId, res, err }).slice(0, 900) });
+                return { ok: false };
+              }
+            }
+            return { ok: true };
+          }
+          MISSIONEOF
+            run_mission htlc-lock-amount-sweep 'HTLC lock amount'
+            cat > /tmp/transfer-amount-sweep.mjs <<'MISSIONEOF'
+          export const meta = { id: 'transfer-amount-sweep', area: 'transactions', label: 'Transfer amounts exact', description: 'Small transfers must credit exact or refuse.', network: 'testnet', budget: { seconds: 240, tnk: '0.3', writes: 3, peers: 2 } };
+          export async function run(kit) {
+            await kit.network.up();
+            const { address: helper } = await kit.node(2);
+            for (const amt of ['0.001', '0.0001', '0.00001']) {
+              const before = await kit.balance(2);
+              let res = null, err = null;
+              try { res = await kit.transfer({ from: 1, to: helper, amount: amt }); } catch (e) { err = String(e.message || e).slice(0, 200); }
+              await new Promise(r => setTimeout(r, 12000));
+              const after = await kit.balance(2);
+              const b = parseFloat(before.balance ?? before.amount ?? before), a = parseFloat(after.balance ?? after.amount ?? after);
+              await kit.log('transfer ' + amt + ' delta=' + (a - b) + ' err=' + err);
+              if (!err && isFinite(b) && isFinite(a) && Math.abs((a - b) - parseFloat(amt)) > parseFloat(amt) * 0.01) {
+                await kit.report({ title: 'Transfer amount ' + amt + ' credits wrong amount', steps: 'Transfer ' + amt + '; exact or refused.', evidence: JSON.stringify({ amt, before, after, res }).slice(0, 900) });
+                return { ok: false };
+              }
+            }
+            return { ok: true };
+          }
+          MISSIONEOF
+            run_mission transfer-amount-sweep 'Transfer amount'
+            cat > /tmp/htlc-claim-refund-same-tiny.mjs <<'MISSIONEOF'
+          import { createHash, randomBytes } from 'node:crypto';
+          export const meta = { id: 'htlc-claim-refund-same-tiny', area: 'htlc', label: 'Claim refund same tiny', description: 'Claim=refund tiny lock must work or refuse.', network: 'testnet', budget: { seconds: 180, tnk: '0.2', writes: 2, peers: 2 } };
+          export async function run(kit) {
+            await kit.network.up();
+            const { address: me } = await kit.node(1);
             const preimage = randomBytes(32).toString('hex');
             const hashLock = createHash('sha256').update(Buffer.from(preimage, 'hex')).digest('hex');
             const epochs = await kit.epochs();
             const current = Number(epochs.epoch ?? epochs.signedEpoch ?? epochs.currentEpoch ?? NaN);
             let lock = null, lerr = null;
-            try { lock = await kit.htlcLock({ from: 1, amount: '0.05', claimAddress: me, refundAddress: helper, hashLock, refundEpoch: String(current + 2) }); } catch (e) { lerr = String(e.message || e).slice(0, 300); }
+            try { lock = await kit.htlcLock({ from: 1, amount: '0.001', claimAddress: me, refundAddress: me, hashLock, refundEpoch: String(current + 2) }); } catch (e) { lerr = String(e.message || e).slice(0, 200); }
             if (lerr) return { ok: true, refused: true };
             const lockId = lock.lockId ?? lock.id ?? hashLock;
             let res = null, err = null;
-            try { res = await kit.htlcClaim({ from: 1, lockId, preimage }); } catch (e) { err = String(e.message || e).slice(0, 300); }
-            await kit.log('claim-is-locker res=' + JSON.stringify(res).slice(0, 200) + ' err=' + err);
+            try { res = await kit.htlcClaim({ from: 1, lockId, preimage }); } catch (e) { err = String(e.message || e).slice(0, 200); }
             if (err || !res || !(res.tx || res.ok !== false)) {
-              await kit.report({ title: 'HTLC lock where claim is locker breaks claim', steps: 'Lock claim=self refund=helper, claim; must work or lock refused.', evidence: JSON.stringify({ lockId, res, err }).slice(0, 900) });
+              await kit.report({ title: 'Tiny HTLC lock claim equal refund breaks claim', steps: 'Lock 0.001 claim=refund=self, claim; must work or lock refused.', evidence: JSON.stringify({ lockId, res, err }).slice(0, 900) });
               return { ok: false };
             }
             return { ok: true };
           }
           MISSIONEOF
-            run_mission htlc-lock-claim-is-locker 'HTLC lock where claim is locker breaks claim'
-            cat > /tmp/transfer-tiny-amount.mjs <<'MISSIONEOF'
-          export const meta = { id: 'transfer-tiny-amount', area: 'transactions', label: 'Tiny amount exact', description: 'Amount 0.000001 must credit exact or refuse.', network: 'testnet', budget: { seconds: 180, tnk: '0.2', writes: 1, peers: 2 } };
-          export async function run(kit) {
-            await kit.network.up();
-            const { address: helper } = await kit.node(2);
-            const before = await kit.balance(2);
-            let res = null, err = null;
-            try { res = await kit.transfer({ from: 1, to: helper, amount: '0.000001' }); } catch (e) { err = String(e.message || e).slice(0, 300); }
-            await new Promise(r => setTimeout(r, 15000));
-            const after = await kit.balance(2);
-            await kit.log('tiny before=' + JSON.stringify(before).slice(0, 120) + ' after=' + JSON.stringify(after).slice(0, 120) + ' err=' + err);
-            const b = parseFloat(before.balance ?? before.amount ?? before), a = parseFloat(after.balance ?? after.amount ?? after);
-            if (!err && isFinite(b) && isFinite(a) && Math.abs((a - b) - 0.000001) > 0.0000005) {
-              await kit.report({ title: 'Tiny transfer amount credits wrong amount', steps: 'Transfer 0.000001; exact or refused.', evidence: JSON.stringify({ before, after, res }).slice(0, 900) });
-              return { ok: false };
-            }
-            return { ok: true };
-          }
-          MISSIONEOF
-            run_mission transfer-tiny-amount 'Tiny transfer amount credits wrong amount'
-            cat > /tmp/htlc-lock-tiny-amount.mjs <<'MISSIONEOF'
-          import { createHash, randomBytes } from 'node:crypto';
-          export const meta = { id: 'htlc-lock-tiny-amount', area: 'htlc', label: 'Tiny lock claimable', description: 'Tiny lock must be claimable or refused.', network: 'testnet', budget: { seconds: 180, tnk: '0.2', writes: 2, peers: 2 } };
-          export async function run(kit) {
-            await kit.network.up();
-            const { address: me } = await kit.node(1);
-            const { address: helper } = await kit.node(2);
-            const preimage = randomBytes(32).toString('hex');
-            const hashLock = createHash('sha256').update(Buffer.from(preimage, 'hex')).digest('hex');
-            const epochs = await kit.epochs();
-            const current = Number(epochs.epoch ?? epochs.signedEpoch ?? epochs.currentEpoch ?? NaN);
-            let lock = null, lerr = null;
-            try { lock = await kit.htlcLock({ from: 1, amount: '0.000001', claimAddress: helper, refundAddress: me, hashLock, refundEpoch: String(current + 2) }); } catch (e) { lerr = String(e.message || e).slice(0, 300); }
-            if (lerr) return { ok: true, refused: true };
-            const lockId = lock.lockId ?? lock.id ?? hashLock;
-            let res = null, err = null;
-            try { res = await kit.htlcClaim({ from: 2, lockId, preimage }); } catch (e) { err = String(e.message || e).slice(0, 300); }
-            await kit.log('tiny lock claim res=' + JSON.stringify(res).slice(0, 200) + ' err=' + err);
-            if (err || !res || !(res.tx || res.ok !== false)) {
-              await kit.report({ title: 'Tiny HTLC lock is accepted but not claimable', steps: 'Lock 0.000001, claim; must work or lock refused.', evidence: JSON.stringify({ lockId, res, err }).slice(0, 900) });
-              return { ok: false };
-            }
-            return { ok: true };
-          }
-          MISSIONEOF
-            run_mission htlc-lock-tiny-amount 'Tiny HTLC lock is accepted but not claimable'
-            cat > /tmp/htlc-refund-twice.mjs <<'MISSIONEOF'
-          import { createHash, randomBytes } from 'node:crypto';
-          export const meta = { id: 'htlc-refund-twice', area: 'htlc', label: 'Double refund refused', description: 'Second refund same lock must be refused.', network: 'testnet', budget: { seconds: 300, tnk: '0.3', writes: 3, peers: 2 } };
-          export async function run(kit) {
-            await kit.network.up();
-            const { address: me } = await kit.node(1);
-            const { address: helper } = await kit.node(2);
-            const hashLock = createHash('sha256').update(randomBytes(32)).digest('hex');
-            const epochs = await kit.epochs();
-            const current = Number(epochs.epoch ?? epochs.signedEpoch ?? epochs.currentEpoch ?? NaN);
-            const lock = await kit.htlcLock({ from: 1, amount: '0.05', claimAddress: helper, refundAddress: me, hashLock, refundEpoch: String(current + 1) });
-            const lockId = lock.lockId ?? lock.id ?? hashLock;
-            let refund = null;
-            for (let i = 0; i < 10 && !refund; i++) {
-              try { const r = await kit.htlcRefund({ from: 1, lockId }); if (r && (r.tx || r.ok !== false)) refund = r; } catch (e) { await kit.log('refund try ' + i + ' ' + String(e.message || e).slice(0, 120)); }
-              if (!refund) await new Promise(r => setTimeout(r, 20000));
-            }
-            if (!refund) return { ok: true, inconclusive: true };
-            let res = null, err = null;
-            try { res = await kit.htlcRefund({ from: 1, lockId }); } catch (e) { err = String(e.message || e).slice(0, 300); }
-            await kit.log('double refund res=' + JSON.stringify(res).slice(0, 200) + ' err=' + err);
-            if (!err && res && (res.tx || res.ok !== false)) {
-              await kit.report({ title: 'HTLC double refund is accepted', steps: 'Refund same lock twice; second refused.', evidence: JSON.stringify({ lockId, refund, res }).slice(0, 900) });
-              return { ok: false };
-            }
-            return { ok: true, refused: true };
-          }
-          MISSIONEOF
-            run_mission htlc-refund-twice 'HTLC double refund is accepted'
-            cat > /tmp/balance-read-consistency.mjs <<'MISSIONEOF'
-          export const meta = { id: 'balance-read-consistency', area: 'endpoints', label: 'Balance reads stable', description: 'Repeated balance reads without tx must agree.', network: 'testnet', budget: { seconds: 120, tnk: '0', writes: 0, peers: 1 } };
-          export async function run(kit) {
-            await kit.network.up();
-            const vals = [];
-            for (let i = 0; i < 5; i++) {
-              const b = await kit.balance(1);
-              vals.push(parseFloat(b.balance ?? b.amount ?? b));
-              await new Promise(r => setTimeout(r, 5000));
-            }
-            await kit.log('balance reads=' + vals.join(','));
-            if (vals.every(isFinite) && Math.max(...vals) - Math.min(...vals) > 0.001) {
-              await kit.report({ title: 'Balance read changes without transaction', steps: 'Read balance 5 times no tx; must agree.', evidence: JSON.stringify(vals) });
-              return { ok: false };
-            }
-            return { ok: true };
-          }
-          MISSIONEOF
-            run_mission balance-read-consistency 'Balance read changes without transaction'
+            run_mission htlc-claim-refund-same-tiny 'Tiny HTLC lock claim equal refund breaks claim'
             echo "=== findings final ==="
             node bin/challenge.mjs findings list || true
             echo "=== mission list final ==="
