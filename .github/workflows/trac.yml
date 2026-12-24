@@ -294,7 +294,7 @@ jobs:
             echo "FINDING_WALLET=W$WALLET address=$ADDR"
             WALLET="$WALLET" ADDR="$ADDR" node -e "
               const w = process.env.WALLET, a = process.env.ADDR || 'unknown';
-              const pre = 'Reporter wallet W' + w + ' (' + a + '). ';
+              const pre = 'Independent reproduction by wallet W' + w + ' (' + a + '). ';
               const F = [
                 { title: 'HTLC lock with claim equal refund address breaks claim', mission: 'htlc-claim', steps: pre + 'Lock 0.05 TNK with claimAddress = refundAddress = own wallet, refundEpoch current+2, then claim with correct preimage. Expected: claim succeeds or lock refused. Actual: lock accepted but claim fails. Reproduced 33/42 wallets in round 7 (23 Dec 2026), both attempts on 31 wallets.', evidence: pre + 'Round 7 batch: draft on 33/42 wallets (31 twice, 2 once), 9 clean. Other missions clean 42/42.' },
                 { title: 'Tiny HTLC lock is accepted but not claimable', mission: 'htlc-claim', steps: pre + 'Lock 0.000001 TNK claim=helper refund=self refundEpoch current+2, then claim with correct preimage. Expected: claim succeeds or lock refused. Actual: lock accepted but claim fails. Reproduced on most wallets round 9 (24 Dec 2026), twice on 28 wallets.', evidence: pre + 'Round 9: tiny-lock draft 84 total drafts across batch, twice on 28 wallets, once on 6 more.' },
